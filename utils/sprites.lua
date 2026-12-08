@@ -147,33 +147,40 @@ function Sprites.getExplosionFrame(timer, duration)
     return Sprites.explosionFrames[index]
 end
 
-function Sprites.drawCentered(image, x, y, targetW, targetH)
+function Sprites.drawCentered(image, x, y, targetW, targetH, sx, sy, angle)
     if not image then
         return false
     end
 
+    sx = sx or 1
+    sy = sy or 1
+    angle = angle or 0
+
     local iw, ih = image:getDimensions()
     local scale = math.min(targetW / iw, targetH / ih)
     love.graphics.setColor(1, 1, 1, 1)
-    love.graphics.draw(image, x, y, 0, scale, scale, iw / 2, ih / 2)
+    love.graphics.draw(image, x, y, angle, scale * sx, scale * sy, iw / 2, ih / 2)
     return true
 end
 
-function Sprites.drawActor(image, x, y, w, h, fallbackColor)
+function Sprites.drawActor(image, x, y, w, h, fallbackColor, sx, sy)
+    sx = sx or 1
+    sy = sy or 1
     fallbackColor = fallbackColor or Colors.player
-    if not Sprites.drawCentered(image, x + w / 2, y + h / 2, w * 1.4, h * 1.6) then
+    if not Sprites.drawCentered(image, x + w / 2, y + h / 2, w * 1.4, h * 1.6, sx, sy) then
         love.graphics.setColor(fallbackColor[1] / 255, fallbackColor[2] / 255, fallbackColor[3] / 255)
-        love.graphics.rectangle("fill", x, y, w, h)
+        local dw, dh = w * sx, h * sy
+        love.graphics.rectangle("fill", x + (w - dw) / 2, y + (h - dh) / 2, dw, dh)
     end
 end
 
-function Sprites.drawHero(x, y, w, h, angle)
-    Sprites.drawActor(Sprites.getHeroFrame(angle), x, y, w, h)
+function Sprites.drawHero(x, y, w, h, angle, sx, sy)
+    Sprites.drawActor(Sprites.getHeroFrame(angle), x, y, w, h, nil, sx, sy)
 end
 
-function Sprites.drawEnemy(enemy)
+function Sprites.drawEnemy(enemy, sx, sy)
     local color = enemy.boss and Colors.boss or (enemy.type == "melee" and Colors.enemyMelee or Colors.enemyRanged)
-    Sprites.drawActor(Sprites.getEnemyImage(enemy), enemy.x, enemy.y, enemy.w, enemy.h, color)
+    Sprites.drawActor(Sprites.getEnemyImage(enemy), enemy.x, enemy.y, enemy.w, enemy.h, color, sx, sy)
 end
 
 function Sprites.drawNpc(name, x, y, w, h)
@@ -181,9 +188,9 @@ function Sprites.drawNpc(name, x, y, w, h)
     Sprites.drawActor(image, x, y, w, h)
 end
 
-function Sprites.drawProjectile(x, y)
+function Sprites.drawProjectile(x, y, angle)
     local image = Sprites.images.fx.bullet
-    if not Sprites.drawCentered(image, x, y, 12, 12) then
+    if not Sprites.drawCentered(image, x, y, 14, 8, 1, 1, angle or 0) then
         love.graphics.setColor(1, 1, 0.4)
         love.graphics.circle("fill", x, y, 4)
     end

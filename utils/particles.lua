@@ -11,8 +11,16 @@ function Particles.spawnBurst(list, x, y, options)
     local radius = options.radius or 4
     local color = options.color or {255, 200, 80}
 
+    local spread = options.spread or (math.pi * 2)
+    local direction = options.angle
+
     for _ = 1, count do
-        local angle = math.random() * math.pi * 2
+        local angle
+        if direction ~= nil then
+            angle = direction + (math.random() - 0.5) * spread
+        else
+            angle = math.random() * math.pi * 2
+        end
         local velocity = speed * (0.5 + math.random() * 0.5)
 
         table.insert(list, {
