@@ -35,3 +35,10 @@ function table.copy(t)
     end
     return copy
 end
+
+function math.approach(current, target, delta)
+    if current < target then
+        return math.min(current + delta, target)
+    end
+    return math.max(current - delta, target)
+end

@@ -4,6 +4,32 @@ local Save = require("utils.save")
 local Fonts = require("utils.fonts")
 local Particles = require("utils.particles")
 local Sprites = require("utils.sprites")
+local Feel = require("utils.feel")
+local Sfx = require("utils.sfx")
+local Motion = require("utils.motion")
+
+local PICKUP_PULL = 90
+local PICKUP_TOUCH = 18
+local RELOAD_TIME = 0.45
+local FIRE_BUFFER = 0.12
+local HURT_TIME = 0.45
+
+local LEVEL_CARDS = {
+    {id = "damage", name = "Heavy Rounds", desc = "+15% damage"},
+    {id = "fireRate", name = "Quick Hands", desc = "+12% fire rate"},
+    {id = "health", name = "Field Dressing", desc = "+20 max HP and heal"},
+    {id = "speed", name = "Light Step", desc = "+10% move speed"},
+    {id = "spread", name = "Steady Aim", desc = "Tighter spread"},
+    {id = "grenade", name = "Extra Grenade", desc = "+1 grenade"}
+}
+
+local PICKUP_PITCH = {
+    common = 0.9,
+    rare = 1.05,
+    epic = 1.2,
+    legendary = 1.4,
+    grail = 1.7
+}
 
 GameScene = {
     player = nil,
@@ -20,7 +46,14 @@ GameScene = {
     waveClearTimer = 0,
     waveAnnouncement = "",
     floatingTexts = {},
-    particles = {}
+    particles = {},
+    muzzles = {},
+    fireBuffer = 0,
+    pendingGun = nil,
+    pendingTimer = 0,
+    levelUpActive = false,
+    levelUpQueue = 0,
+    levelChoices = nil
 }
 
 -- Gun generator
@@ -49,9 +82,20 @@ function GameScene:load()
     self.waveAnnouncement = ""
     self.floatingTexts = {}
     self.particles = {}
+    self.muzzles = {}
+    self.fireBuffer = 0
+    self.pendingGun = nil
+    self.pendingTimer = 0
+    self.levelUpActive = false
+    self.levelUpQueue = 0
+    self.levelChoices = nil
+    Feel.reset()
+    Sfx.load()
 
-    local maxHealth = PlayerStats.getMaxHealth(100)
-    local startingHealth = Game.player and Game.player.health or maxHealth
+    local saved = Game.player or {}
+    local bonusHealth = saved.bonusHealth or 0
+    local maxHealth = PlayerStats.getMaxHealth(100) + bonusHealth
+    local startingHealth = saved.health or maxHealth
 
     self.player = {
         x = 400,
@@ -59,15 +103,25 @@ function GameScene:load()
         w = 32,
         h = 32,
         speed = 200,
+        vx = 0,
+        vy = 0,
         health = math.min(startingHealth, maxHealth),
         maxHealth = maxHealth,
         angle = 0,
         weapon = nil,
-        grenades = 3,
+        grenades = 3 + (saved.bonusGrenades or 0),
         xp = 0,
         level = 1,
         nextLevelXp = 100,
-        shootCooldown = 0
+        shootCooldown = 0,
+        reloadTimer = 0,
+        hurtTimer = 0,
+        bonusDamage = saved.bonusDamage or 0,
+        bonusFireRate = saved.bonusFireRate or 0,
+        bonusSpeed = saved.bonusSpeed or 0,
+        bonusSpread = saved.bonusSpread or 1,
+        bonusHealth = bonusHealth,
+        bonusGrenades = saved.bonusGrenades or 0
     }
 
     if Game.equippedWeapon then
@@ -169,7 +223,13 @@ function GameScene:spawnEnemy(isBoss)
         attackCooldown = 0,
         boss = isBoss,
         name = isBoss and self:generateBossName() or nil,
-        modifiers = isBoss and self:generateBossModifiers() or {}
+        modifiers = isBoss and self:generateBossModifiers() or {},
+        state = "chase",
+        stateTimer = 0,
+        aimAngle = 0,
+        vx = 0,
+        vy = 0,
+        squash = 0
     }
 
     table.insert(self.enemies, enemy)
@@ -277,15 +337,56 @@ function GameScene:advanceWave()
     self:startWave()
 end
 
+function GameScene:moveSpeed()
+    return self.player.speed * (1 + (self.player.bonusSpeed or 0))
+end
+
+function GameScene:weaponDamage()
+    return self.player.weapon.damage * (1 + (self.player.bonusDamage or 0))
+end
+
+function GameScene:weaponFireRate()
+    return self.player.weapon.fireRate / (1 + (self.player.bonusFireRate or 0))
+end
+
+function GameScene:weaponSpread()
+    return self.player.weapon.spread * (self.player.bonusSpread or 1)
+end
+
+function GameScene:aimPoint()
+    local ox, oy = Feel.offset()
+    return love.mouse.getX() - ox, love.mouse.getY() - oy
+end
+
 function GameScene:update(dt)
+    local simDt = math.min(Feel.update(dt), 1 / 30)
+
+    if self.fireBuffer > 0 then
+        self.fireBuffer = self.fireBuffer - dt
+    end
+    if self.pendingTimer > 0 and not self.levelUpActive and not self.dead then
+        self.pendingTimer = self.pendingTimer - dt
+        if self.pendingTimer <= 0 then
+            self.pendingGun = nil
+        end
+    end
+
     if self.dead then
+        self:updateFloatingTexts(dt)
+        Particles.update(self.particles, dt)
+        self:updateMuzzles(dt)
+        return
+    end
+
+    if self.levelUpActive then
         return
     end
 
     if self.waveClearTimer > 0 then
-        self.waveClearTimer = self.waveClearTimer - dt
-        self:updateFloatingTexts(dt)
-        Particles.update(self.particles, dt)
+        self.waveClearTimer = self.waveClearTimer - simDt
+        self:updateFloatingTexts(simDt)
+        Particles.update(self.particles, simDt)
+        self:updateMuzzles(simDt)
 
         if self.waveClearTimer <= 0 then
             self:advanceWave()
@@ -293,143 +394,243 @@ function GameScene:update(dt)
         return
     end
 
-    self:updatePlayer(dt)
-    self:updateEnemies(dt)
-    self:updateProjectiles(dt)
-    self:updateLootDrops(dt)
-    self:updateGrenades(dt)
-    self:updateExplosions(dt)
-    self:updateFloatingTexts(dt)
-    Particles.update(self.particles, dt)
-
-    if #self.enemies == 0 and self.waveClearTimer <= 0 then
-        self:beginWaveClear()
-    end
+    self:updatePlayer(simDt)
+    self:updateEnemies(simDt)
+    self:updateProjectiles(simDt)
+    self:updateLootDrops(simDt)
+    self:updateGrenades(simDt)
+    self:updateExplosions(simDt)
+    self:updateMuzzles(simDt)
+    self:updateFloatingTexts(simDt)
+    Particles.update(self.particles, simDt)
 
     if self.player.health <= 0 then
         self.dead = true
+        self.levelUpActive = false
+        self.levelUpQueue = 0
         print("You died! Press R to return to HQ.")
+        return
+    end
+
+    if love.mouse.isDown(1) or self.fireBuffer > 0 then
+        self:tryShoot()
+    end
+
+    if #self.enemies == 0 and not self.levelUpActive and self.waveClearTimer <= 0 then
+        self:beginWaveClear()
     end
 end
 
 function GameScene:updatePlayer(dt)
-    local dx, dy = 0, 0
-    if love.keyboard.isDown("w") then dy = dy - 1 end
-    if love.keyboard.isDown("s") then dy = dy + 1 end
-    if love.keyboard.isDown("a") then dx = dx - 1 end
-    if love.keyboard.isDown("d") then dx = dx + 1 end
+    local wishX, wishY = Motion.wishFromKeys()
+    local newX, newY = Motion.step(self.player, wishX, wishY, dt, self:moveSpeed())
+    Game.world:update(self.player, newX, newY, self.player.w, self.player.h)
+    self.player.x, self.player.y = newX, newY
 
-    if dx ~= 0 or dy ~= 0 then
-        local len = math.sqrt(dx * dx + dy * dy)
-        dx, dy = dx / len, dy / len
-
-        local newX = self.player.x + dx * self.player.speed * dt
-        local newY = self.player.y + dy * self.player.speed * dt
-        newX = math.max(0, math.min(800 - self.player.w, newX))
-        newY = math.max(0, math.min(600 - self.player.h, newY))
-
-        Game.world:update(self.player, newX, newY, self.player.w, self.player.h)
-        self.player.x, self.player.y = newX, newY
-    end
-
-    -- Player rotation
+    local mx, my = self:aimPoint()
     self.player.angle = math.angle(
-        self.player.x + self.player.w/2,
-        self.player.y + self.player.h/2,
-        love.mouse.getX(),
-        love.mouse.getY()
+        self.player.x + self.player.w / 2,
+        self.player.y + self.player.h / 2,
+        mx,
+        my
     )
 
     if self.player.shootCooldown > 0 then
         self.player.shootCooldown = self.player.shootCooldown - dt
     end
+
+    if self.player.reloadTimer > 0 then
+        self.player.reloadTimer = self.player.reloadTimer - dt
+        if self.player.reloadTimer <= 0 then
+            self.player.reloadTimer = 0
+            if self.player.weapon then
+                self.player.weapon.ammo = self.player.weapon.magSize
+            end
+            Sfx.play("reload", 1.45, 0.35)
+        end
+    end
+
+    if self.player.hurtTimer > 0 then
+        self.player.hurtTimer = self.player.hurtTimer - dt
+    end
+end
+
+function GameScene:moveEnemy(enemy, dirX, dirY, speed, dt)
+    local chaseX = dirX * speed * dt
+    local chaseY = dirY * speed * dt
+    local pushX = (enemy.vx or 0) * dt
+    local pushY = (enemy.vy or 0) * dt
+    local newX = enemy.x + chaseX + pushX
+    local newY = enemy.y + chaseY + pushY
+
+    local blocked = false
+    for _, other in ipairs(self.enemies) do
+        if other ~= enemy then
+            local dx = (newX + enemy.w / 2) - (other.x + other.w / 2)
+            local dy = (newY + enemy.h / 2) - (other.y + other.h / 2)
+            if dx * dx + dy * dy < 40 * 40 then
+                blocked = true
+                break
+            end
+        end
+    end
+
+    if blocked then
+        newX = enemy.x + pushX
+        newY = enemy.y + pushY
+    end
+
+    Game.world:update(enemy, newX, newY, enemy.w, enemy.h)
+    enemy.x, enemy.y = newX, newY
+end
+
+function GameScene:updateMeleeEnemy(enemy, dt, angle, dist)
+    local speed = self:getEnemySpeed(enemy)
+    enemy.state = enemy.state or "chase"
+
+    if enemy.state == "windup" then
+        self:moveEnemy(enemy, math.cos(angle), math.sin(angle), speed * 0.15, dt)
+        if enemy.stateTimer <= 0 then
+            if dist < 58 then
+                self:hurtPlayer(enemy.damage, enemy.x + enemy.w / 2, enemy.y + enemy.h / 2, enemy)
+            end
+            enemy.state = "recover"
+            enemy.stateTimer = 0.28
+            enemy.attackCooldown = 0.55
+        end
+    elseif enemy.state == "recover" then
+        self:moveEnemy(enemy, math.cos(angle), math.sin(angle), speed * 0.35, dt)
+        if enemy.stateTimer <= 0 then
+            enemy.state = "chase"
+        end
+    else
+        self:moveEnemy(enemy, math.cos(angle), math.sin(angle), speed, dt)
+        if enemy.attackCooldown > 0 then
+            enemy.attackCooldown = enemy.attackCooldown - dt
+        elseif dist < 46 then
+            enemy.state = "windup"
+            enemy.stateTimer = 0.30
+            enemy.aimAngle = angle
+        end
+    end
+end
+
+function GameScene:enemyShoot(enemy)
+    local ex = enemy.x + enemy.w / 2
+    local ey = enemy.y + enemy.h / 2
+    local angle = enemy.aimAngle or 0
+    local projColor = Colors.enemyRanged
+    local projDamage = enemy.damage
+    if self:enemyHasModifier(enemy, "Flame Bullets") then
+        projColor = {255, 100, 50}
+        projDamage = projDamage * 1.5
+    end
+
+    table.insert(self.projectiles, {
+        x = ex,
+        y = ey,
+        vx = math.cos(angle) * 200,
+        vy = math.sin(angle) * 200,
+        angle = angle,
+        damage = projDamage,
+        color = projColor,
+        isEnemy = true,
+        source = enemy
+    })
+    Sfx.play("shoot", 0.7, 0.28)
+end
+
+function GameScene:updateRangedEnemy(enemy, dt, angle, dist)
+    local speed = self:getEnemySpeed(enemy)
+    enemy.state = enemy.state or "chase"
+
+    if enemy.state == "windup" then
+        enemy.aimAngle = enemy.aimAngle or angle
+        local diff = angle - enemy.aimAngle
+        while diff > math.pi do diff = diff - math.pi * 2 end
+        while diff < -math.pi do diff = diff + math.pi * 2 end
+        enemy.aimAngle = enemy.aimAngle + diff * math.min(1, dt * 3)
+        self:moveEnemy(enemy, 0, 0, 0, dt)
+        if enemy.stateTimer <= 0 then
+            self:enemyShoot(enemy)
+            enemy.state = "recover"
+            enemy.stateTimer = 0.2
+            enemy.attackCooldown = 1.6
+        end
+    elseif enemy.state == "recover" then
+        self:moveEnemy(enemy, 0, 0, 0, dt)
+        if enemy.stateTimer <= 0 then
+            enemy.state = "chase"
+        end
+    else
+        if enemy.attackCooldown > 0 then
+            enemy.attackCooldown = enemy.attackCooldown - dt
+        end
+
+        if enemy.attackCooldown <= 0 and dist > 100 and dist < 400 then
+            enemy.state = "windup"
+            enemy.stateTimer = 0.35
+            enemy.aimAngle = angle
+            self:moveEnemy(enemy, 0, 0, 0, dt)
+        elseif dist <= 100 then
+            self:moveEnemy(enemy, -math.cos(angle), -math.sin(angle), 30, dt)
+        else
+            self:moveEnemy(enemy, math.cos(angle), math.sin(angle), speed, dt)
+        end
+    end
 end
 
 function GameScene:updateEnemies(dt)
-    for i = #self.enemies, 1, -1 do
-        local enemy = self.enemies[i]
+    for _, enemy in ipairs(self.enemies) do
+        enemy.squash = math.max(0, (enemy.squash or 0) - dt * 6)
+        enemy.vx = (enemy.vx or 0) * math.exp(-7 * dt)
+        enemy.vy = (enemy.vy or 0) * math.exp(-7 * dt)
+        if enemy.stateTimer and enemy.stateTimer > 0 then
+            enemy.stateTimer = enemy.stateTimer - dt
+        end
 
-        -- Move toward player
-        local px, py = self.player.x + self.player.w/2, self.player.y + self.player.h/2
-        local ex, ey = enemy.x + enemy.w/2, enemy.y + enemy.h/2
+        local px = self.player.x + self.player.w / 2
+        local py = self.player.y + self.player.h / 2
+        local ex = enemy.x + enemy.w / 2
+        local ey = enemy.y + enemy.h / 2
         local angle = math.angle(ex, ey, px, py)
+        local dist = math.sqrt((px - ex) ^ 2 + (py - ey) ^ 2)
 
-        if enemy.type == "melee" or enemy.type == "boss" then
-            local speed = self:getEnemySpeed(enemy) * dt
-            local newX = enemy.x + math.cos(angle) * speed
-            local newY = enemy.y + math.sin(angle) * speed
-
-            -- Simple collision avoidance between enemies
-            local blocked = false
-            for j, other in ipairs(self.enemies) do
-                if other ~= enemy then
-                    local dist = math.sqrt((newX - other.x)^2 + (newY - other.y)^2)
-                    if dist < 40 then blocked = true end
-                end
-            end
-
-            if not blocked then
-                Game.world:update(enemy, newX, newY, enemy.w, enemy.h)
-                enemy.x, enemy.y = newX, newY
-            end
-
-            -- Attack player if close
-            if enemy.attackCooldown > 0 then
-                enemy.attackCooldown = enemy.attackCooldown - dt
-            else
-                local dist = math.sqrt((px - ex)^2 + (py - ey)^2)
-                if dist < 50 then
-                    self.player.health = self.player.health - enemy.damage
-                    enemy.attackCooldown = 1
-                    print("Player hit! HP: " .. math.floor(self.player.health))
-                end
-            end
-        elseif enemy.type == "ranged" then
-            -- Shoot at player from distance
-            if enemy.attackCooldown > 0 then
-                enemy.attackCooldown = enemy.attackCooldown - dt
-            else
-                local dist = math.sqrt((px - ex)^2 + (py - ey)^2)
-                if dist > 100 and dist < 400 then
-                    local projColor = Colors.enemyRanged
-                    local projDamage = enemy.damage
-                    if self:enemyHasModifier(enemy, "Flame Bullets") then
-                        projColor = {255, 100, 50}
-                        projDamage = projDamage * 1.5
-                    end
-
-                    local proj = {
-                        x = ex,
-                        y = ey,
-                        vx = math.cos(angle) * 200,
-                        vy = math.sin(angle) * 200,
-                        damage = projDamage,
-                        color = projColor,
-                        isEnemy = true
-                    }
-                    table.insert(self.projectiles, proj)
-                    enemy.attackCooldown = 2
-                elseif dist <= 100 then
-                    -- Retreat
-                    local newX = enemy.x - math.cos(angle) * 30 * dt
-                    local newY = enemy.y - math.sin(angle) * 30 * dt
-                    Game.world:update(enemy, newX, newY, enemy.w, enemy.h)
-                    enemy.x, enemy.y = newX, newY
-                else
-                    -- Move closer
-                    local speed = self:getEnemySpeed(enemy) * dt
-                    local newX = enemy.x + math.cos(angle) * speed
-                    local newY = enemy.y + math.sin(angle) * speed
-                    Game.world:update(enemy, newX, newY, enemy.w, enemy.h)
-                    enemy.x, enemy.y = newX, newY
-                end
-            end
+        if enemy.type == "ranged" then
+            self:updateRangedEnemy(enemy, dt, angle, dist)
+        else
+            self:updateMeleeEnemy(enemy, dt, angle, dist)
         end
 
         if self:enemyHasModifier(enemy, "Regeneration") and enemy.health < enemy.maxHealth then
             enemy.health = math.min(enemy.maxHealth, enemy.health + 8 * dt)
         end
     end
+end
+
+function GameScene:hurtPlayer(amount, srcX, srcY, attacker)
+    if self.dead or self.player.hurtTimer > 0 then
+        return
+    end
+
+    self.player.health = self.player.health - amount
+    self.player.hurtTimer = HURT_TIME
+    Feel.hitstop(0.03)
+    Feel.addTrauma(0.34)
+    Feel.flash({1, 0.18, 0.18}, 0.14)
+    Feel.addRecoil(0.65)
+    Sfx.play("hurt", 0.95, 0.6)
+
+    local px = self.player.x + self.player.w / 2
+    local py = self.player.y + self.player.h / 2
+    local angle = math.angle(srcX or px, srcY or py, px, py)
+    local shove = 220
+    if attacker and self:enemyHasModifier(attacker, "Knockback") then
+        shove = shove * 1.8
+    end
+    self.player.vx = (self.player.vx or 0) + math.cos(angle) * shove
+    self.player.vy = (self.player.vy or 0) + math.sin(angle) * shove
+    self:spawnFloatingText(px, self.player.y, "-" .. math.floor(amount), {255, 80, 80})
 end
 
 function GameScene:updateProjectiles(dt)
@@ -446,7 +647,7 @@ function GameScene:updateProjectiles(dt)
             local px, py = self.player.x, self.player.y
             if proj.x > px and proj.x < px + self.player.w and
                proj.y > py and proj.y < py + self.player.h then
-                self.player.health = self.player.health - proj.damage
+                self:hurtPlayer(proj.damage, proj.x, proj.y, proj.source)
                 table.remove(self.projectiles, i)
             end
         -- Check player hits
@@ -457,13 +658,20 @@ function GameScene:updateProjectiles(dt)
                    proj.y > enemy.y and proj.y < enemy.y + enemy.h then
                     local damage = self:getEnemyDamageTaken(enemy, proj.damage)
                     enemy.health = enemy.health - damage
+                    enemy.squash = 1
+                    enemy.vx = (enemy.vx or 0) + proj.vx * 0.22
+                    enemy.vy = (enemy.vy or 0) + proj.vy * 0.22
+                    Feel.addTrauma(0.08)
+                    Sfx.play("hit", 1, 0.32)
                     self:spawnFloatingText(enemy.x + enemy.w/2, enemy.y, "-" .. math.floor(damage), {255, 220, 120})
                     Particles.spawnBurst(self.particles, proj.x, proj.y, {
-                        count = 4,
-                        speed = 60,
-                        life = 0.25,
+                        count = 5,
+                        speed = 90,
+                        life = 0.2,
                         radius = 2,
-                        color = {255, 220, 120}
+                        color = {255, 220, 120},
+                        angle = proj.angle,
+                        spread = 0.9
                     })
                     table.remove(self.projectiles, i)
 
@@ -480,6 +688,13 @@ end
 function GameScene:enemyKilled(enemy, index)
     Game.world:remove(enemy)
     table.remove(self.enemies, index)
+
+    Feel.hitstop(enemy.boss and 0.08 or 0.045)
+    Feel.addTrauma(enemy.boss and 0.7 or 0.42)
+    Sfx.play("kill", enemy.boss and 0.65 or 1, enemy.boss and 0.7 or 0.55)
+    if enemy.boss then
+        Feel.flash({1, 0.85, 0.4}, 0.12)
+    end
 
     Particles.spawnBurst(self.particles, enemy.x + enemy.w/2, enemy.y + enemy.h/2, {
         count = enemy.boss and 24 or 10,
@@ -508,19 +723,82 @@ function GameScene:enemyKilled(enemy, index)
     Game.currency = (Game.currency or 0) + currencyGain
     print("Gold earned: +" .. currencyGain .. " (Total: " .. Game.currency .. ")")
 
-    -- XP
-    local xpGain = enemy.boss and 100 or 20
-    self.player.xp = self.player.xp + xpGain
-    if self.player.xp >= self.player.nextLevelXp then
+    self:grantXp(enemy.boss and 100 or 20)
+    print("Enemy killed! XP: " .. self.player.xp .. "/" .. self.player.nextLevelXp)
+end
+
+function GameScene:grantXp(amount)
+    self.player.xp = self.player.xp + amount
+    local leveled = false
+
+    while self.player.xp >= self.player.nextLevelXp do
         self.player.level = self.player.level + 1
         self.player.xp = self.player.xp - self.player.nextLevelXp
         self.player.nextLevelXp = math.floor(self.player.nextLevelXp * 1.5)
-        self.player.maxHealth = self.player.maxHealth + 20
-        self.player.health = self.player.maxHealth
+        self.levelUpQueue = (self.levelUpQueue or 0) + 1
+        leveled = true
         print("LEVEL UP! Level " .. self.player.level)
     end
 
-    print("Enemy killed! XP: " .. self.player.xp .. "/" .. self.player.nextLevelXp)
+    if leveled and not self.levelUpActive and not self.dead then
+        self:openLevelUp()
+    end
+end
+
+function GameScene:openLevelUp()
+    local pool = {}
+    for index, card in ipairs(LEVEL_CARDS) do
+        pool[index] = card
+    end
+
+    self.levelChoices = {}
+    for _ = 1, 3 do
+        local pick = math.random(#pool)
+        table.insert(self.levelChoices, pool[pick])
+        table.remove(pool, pick)
+    end
+
+    self.levelUpActive = true
+    Feel.flash({0.65, 0.85, 1}, 0.18)
+    Sfx.play("levelup", 1, 0.55)
+    self:spawnFloatingText(self.player.x + self.player.w / 2, self.player.y, "LEVEL UP", {180, 220, 255})
+end
+
+function GameScene:applyLevelChoice(index)
+    local card = self.levelChoices and self.levelChoices[index]
+    if not card then
+        return
+    end
+
+    local player = self.player
+    if card.id == "damage" then
+        player.bonusDamage = (player.bonusDamage or 0) + 0.15
+    elseif card.id == "fireRate" then
+        player.bonusFireRate = (player.bonusFireRate or 0) + 0.12
+    elseif card.id == "health" then
+        player.bonusHealth = (player.bonusHealth or 0) + 20
+        player.maxHealth = player.maxHealth + 20
+        player.health = math.min(player.maxHealth, player.health + 20)
+    elseif card.id == "speed" then
+        player.bonusSpeed = (player.bonusSpeed or 0) + 0.10
+    elseif card.id == "spread" then
+        player.bonusSpread = (player.bonusSpread or 1) * 0.8
+    elseif card.id == "grenade" then
+        player.bonusGrenades = (player.bonusGrenades or 0) + 1
+        player.grenades = player.grenades + 1
+    end
+
+    Sfx.play("pickup", 1.3, 0.45)
+    self.levelUpQueue = self.levelUpQueue - 1
+    if self.levelUpQueue > 0 then
+        self:openLevelUp()
+    else
+        self.levelUpActive = false
+        self.levelChoices = nil
+        if not self.dead and #self.enemies == 0 and self.waveClearTimer <= 0 then
+            self:beginWaveClear()
+        end
+    end
 end
 
 function GameScene:dropLoot(x, y, isBoss)
@@ -544,48 +822,76 @@ function GameScene:dropLoot(x, y, isBoss)
 end
 
 function GameScene:updateLootDrops(dt)
+    local px = self.player.x + self.player.w / 2
+    local py = self.player.y + self.player.h / 2
+
     for i = #self.lootDrops, 1, -1 do
         local drop = self.lootDrops[i]
         drop.bobOffset = drop.bobOffset + drop.bobSpeed * dt
 
-        -- Auto-pickup when close
-        local dist = math.sqrt(
-            (drop.x - self.player.x - self.player.w/2)^2 +
-            (drop.y - self.player.y - self.player.h/2)^2
-        )
+        local dx = px - drop.x
+        local dy = py - drop.y
+        local dist = math.sqrt(dx * dx + dy * dy)
 
-        if dist < 50 then
-            table.insert(Game.collectedGuns, drop.gun)
-            print("Acquired: " .. drop.gun.name .. " (" .. drop.gun.rarity .. ")")
+        if dist < PICKUP_PULL and dist > 1 then
+            local pull = (1 - dist / PICKUP_PULL) * 320
+            drop.x = drop.x + (dx / dist) * pull * dt
+            drop.y = drop.y + (dy / dist) * pull * dt
+            dx = px - drop.x
+            dy = py - drop.y
+            dist = math.sqrt(dx * dx + dy * dy)
+        end
 
-            Particles.spawnBurst(self.particles, drop.x, drop.y, {
-                count = 8,
-                speed = 50,
-                life = 0.35,
-                radius = 2,
-                color = drop.gun.color
-            })
-            self:spawnFloatingText(drop.x, drop.y - 10, drop.gun.name, drop.gun.color)
-
-            -- Equip if better than current
-            if not self.player.weapon or drop.gun.damage > self.player.weapon.damage then
-                self.player.weapon = PlayerStats.applyWeaponModifiers(drop.gun)
-                print("Equipped: " .. drop.gun.name)
-            end
-
+        if dist < PICKUP_TOUCH then
+            self:collectLoot(drop)
             table.remove(self.lootDrops, i)
         end
     end
 end
 
+function GameScene:collectLoot(drop)
+    table.insert(Game.collectedGuns, drop.gun)
+    self.pendingGun = drop.gun
+    self.pendingTimer = 3
+    print("Acquired: " .. drop.gun.name .. " (" .. drop.gun.rarity .. ")")
+
+    Sfx.play("pickup", PICKUP_PITCH[drop.gun.rarity] or 1, 0.5)
+    Particles.spawnBurst(self.particles, drop.x, drop.y, {
+        count = 8,
+        speed = 50,
+        life = 0.35,
+        radius = 2,
+        color = drop.gun.color
+    })
+    self:spawnFloatingText(drop.x, drop.y - 10, drop.gun.name, drop.gun.color)
+end
+
+function GameScene:equipPending()
+    if not self.pendingGun then
+        return
+    end
+
+    self.player.weapon = PlayerStats.applyWeaponModifiers(self.pendingGun)
+    self.player.weapon.ammo = self.player.weapon.magSize
+    self.player.reloadTimer = 0
+    Game.equippedWeapon = table.copy(self.player.weapon)
+    print("Equipped: " .. self.pendingGun.name)
+    Feel.flash({1, 0.9, 0.45}, 0.1)
+    Sfx.play("pickup", 1.25, 0.45)
+    self.pendingGun = nil
+    self.pendingTimer = 0
+end
+
 function GameScene:throwGrenade()
+    if self.dead or self.levelUpActive or self.waveClearTimer > 0 then return end
     if self.player.grenades <= 0 then return end
 
     self.player.grenades = self.player.grenades - 1
 
-    local mx, my = love.mouse.getPosition()
+    local mx, my = self:aimPoint()
     local px, py = self.player.x + self.player.w/2, self.player.y + self.player.h/2
     local angle = math.angle(px, py, mx, my)
+    Sfx.play("shoot", 0.55, 0.3)
 
     local grenade = {
         x = px,
@@ -600,40 +906,87 @@ function GameScene:throwGrenade()
 end
 
 function GameScene:reloadWeapon()
-    if self.player.weapon then
-        self.player.weapon.ammo = self.player.weapon.magSize
+    local weapon = self.player.weapon
+    if not weapon or self.player.reloadTimer > 0 then
+        return
     end
+    if weapon.ammo >= weapon.magSize then
+        return
+    end
+
+    self.player.reloadTimer = RELOAD_TIME
+    Sfx.play("reload", 0.9, 0.4)
+end
+
+function GameScene:tryShoot()
+    if self.dead or self.levelUpActive or self.waveClearTimer > 0 then
+        return
+    end
+    if not self.player.weapon then
+        return
+    end
+    if self.player.shootCooldown > 0 or self.player.reloadTimer > 0 then
+        return
+    end
+    if self.player.weapon.ammo <= 0 then
+        self:reloadWeapon()
+        return
+    end
+
+    self:shoot()
 end
 
 function GameScene:shoot()
-    if self.dead or self.waveClearTimer > 0 then
-        return
-    end
+    local weapon = self.player.weapon
+    weapon.ammo = weapon.ammo - 1
+    local fireRate = self:weaponFireRate()
+    self.player.shootCooldown = fireRate
+    self.fireBuffer = 0
 
-    if self.player.shootCooldown > 0 then
-        return
-    end
+    local cx = self.player.x + self.player.w / 2
+    local cy = self.player.y + self.player.h / 2
+    local angle = self.player.angle + (math.random() - 0.5) * self:weaponSpread()
+    local kick = 80 + fireRate * 260
+    self.player.vx = (self.player.vx or 0) - math.cos(self.player.angle) * kick
+    self.player.vy = (self.player.vy or 0) - math.sin(self.player.angle) * kick
+    Feel.addRecoil(0.35 + math.min(0.5, fireRate))
+    Feel.addTrauma(fireRate * 0.22)
 
-    if not self.player.weapon or self.player.weapon.ammo <= 0 then
-        return
-    end
+    local pitch = math.max(0.75, math.min(1.55, 0.65 + 0.12 / math.max(0.05, fireRate)))
+    Sfx.play("shoot", pitch, 0.4)
 
-    self.player.weapon.ammo = self.player.weapon.ammo - 1
-    self.player.shootCooldown = self.player.weapon.fireRate
-
-    local cx, cy = self.player.x + self.player.w/2, self.player.y + self.player.h/2
-    local angle = self.player.angle + (math.random() - 0.5) * self.player.weapon.spread
-
-    local proj = {
+    table.insert(self.projectiles, {
         x = cx,
         y = cy,
         vx = math.cos(angle) * 500,
         vy = math.sin(angle) * 500,
-        damage = self.player.weapon.damage,
+        angle = angle,
+        damage = self:weaponDamage(),
         color = {255, 255, 100},
         isEnemy = false
-    }
-    table.insert(self.projectiles, proj)
+    })
+
+    local muzzle = 22
+    table.insert(self.muzzles, {
+        x = cx + math.cos(self.player.angle) * muzzle,
+        y = cy + math.sin(self.player.angle) * muzzle,
+        angle = angle,
+        life = 0.05,
+        max = 0.05
+    })
+    Particles.spawnBurst(self.particles, cx + math.cos(angle) * muzzle, cy + math.sin(angle) * muzzle, {
+        count = 4,
+        speed = 160,
+        life = 0.1,
+        radius = 2,
+        color = {255, 220, 90},
+        angle = angle,
+        spread = 0.7
+    })
+
+    if weapon.ammo <= 0 then
+        self:reloadWeapon()
+    end
 end
 
 function GameScene:updateExplosions(dt)
@@ -663,6 +1016,10 @@ function GameScene:updateGrenades(dt)
                 radius = grenade.radius
             })
 
+            Feel.hitstop(0.06)
+            Feel.addTrauma(0.75)
+            Feel.flash({1, 0.55, 0.2}, 0.12)
+            Sfx.play("grenade", 1, 0.7)
             Particles.spawnBurst(self.particles, grenade.x, grenade.y, {
                 count = 18,
                 speed = 160,
@@ -673,9 +1030,17 @@ function GameScene:updateGrenades(dt)
 
             for j = #self.enemies, 1, -1 do
                 local enemy = self.enemies[j]
-                local dist = math.sqrt((grenade.x - (enemy.x + enemy.w/2))^2 + (grenade.y - (enemy.y + enemy.h/2))^2)
+                local enemyX = enemy.x + enemy.w / 2
+                local enemyY = enemy.y + enemy.h / 2
+                local dist = math.sqrt((grenade.x - enemyX)^2 + (grenade.y - enemyY)^2)
                 if dist < grenade.radius then
-                    enemy.health = enemy.health - self:getEnemyDamageTaken(enemy, grenade.damage)
+                    local dealt = self:getEnemyDamageTaken(enemy, grenade.damage)
+                    enemy.health = enemy.health - dealt
+                    enemy.squash = 1
+                    local blast = math.angle(grenade.x, grenade.y, enemyX, enemyY)
+                    enemy.vx = (enemy.vx or 0) + math.cos(blast) * 160
+                    enemy.vy = (enemy.vy or 0) + math.sin(blast) * 160
+                    self:spawnFloatingText(enemyX, enemy.y, "-" .. math.floor(dealt), {255, 160, 80})
                     if enemy.health <= 0 then
                         self:enemyKilled(enemy, j)
                     end
@@ -686,10 +1051,124 @@ function GameScene:updateGrenades(dt)
     end
 end
 
+function GameScene:updateMuzzles(dt)
+    for index = #self.muzzles, 1, -1 do
+        local flash = self.muzzles[index]
+        flash.life = flash.life - dt
+        if flash.life <= 0 then
+            table.remove(self.muzzles, index)
+        end
+    end
+end
+
+function GameScene:heroScale()
+    local sx, sy = Feel.playerScale()
+    local speed = math.sqrt((self.player.vx or 0) ^ 2 + (self.player.vy or 0) ^ 2)
+    local stretch = math.min(1, speed / math.max(1, self.player.speed))
+    return sx * (1 - stretch * 0.05), sy * (1 + stretch * 0.08)
+end
+
+function GameScene:enemyScale(enemy)
+    local squash = enemy.squash or 0
+    local sx = 1 + squash * 0.35
+    local sy = 1 - squash * 0.25
+    if enemy.state == "windup" then
+        local duration = enemy.type == "ranged" and 0.35 or 0.30
+        local progress = 1 - math.max(0, (enemy.stateTimer or 0) / duration)
+        local swell = progress * 0.18
+        sx = sx + swell
+        sy = sy + swell
+    end
+    return sx, sy
+end
+
+function GameScene:drawTelegraphs()
+    for _, enemy in ipairs(self.enemies) do
+        if enemy.state == "windup" then
+            local ex = enemy.x + enemy.w / 2
+            local ey = enemy.y + enemy.h / 2
+            if enemy.type == "ranged" then
+                local angle = enemy.aimAngle or 0
+                love.graphics.setColor(1, 0.35, 0.3, 0.9)
+                love.graphics.setLineWidth(2)
+                love.graphics.line(
+                    ex,
+                    ey,
+                    ex + math.cos(angle) * 150,
+                    ey + math.sin(angle) * 150
+                )
+            else
+                local progress = 1 - math.max(0, (enemy.stateTimer or 0) / 0.30)
+                love.graphics.setColor(1, 0.28, 0.22, 0.35 + progress * 0.5)
+                love.graphics.circle("line", ex, ey, 16 + progress * 28)
+            end
+        end
+    end
+    love.graphics.setLineWidth(1)
+end
+
+function GameScene:drawMuzzles()
+    for _, flash in ipairs(self.muzzles) do
+        local alpha = math.max(0, flash.life / flash.max)
+        love.graphics.setColor(1, 0.9, 0.4, alpha)
+        love.graphics.push()
+        love.graphics.translate(flash.x, flash.y)
+        love.graphics.rotate(flash.angle or 0)
+        love.graphics.ellipse("fill", 8, 0, 16, 5)
+        love.graphics.pop()
+    end
+end
+
+function GameScene:drawLevelUp()
+    if not self.levelUpActive or not self.levelChoices then
+        return
+    end
+
+    love.graphics.setColor(0, 0, 0, 0.55)
+    love.graphics.rectangle("fill", 0, 0, 800, 600)
+
+    love.graphics.setColor(1, 0.95, 0.75)
+    love.graphics.setFont(Fonts.get(22))
+    love.graphics.printf("LEVEL " .. self.player.level, 0, 130, 800, "center")
+
+    love.graphics.setColor(0.85, 0.85, 0.9)
+    love.graphics.setFont(Fonts.get(12))
+    love.graphics.printf("Choose one", 0, 162, 800, "center")
+
+    local cardW, cardH, gap = 200, 140, 24
+    local startX = (800 - (cardW * 3 + gap * 2)) / 2
+    for index, card in ipairs(self.levelChoices) do
+        local x = startX + (index - 1) * (cardW + gap)
+        local y = 210
+        love.graphics.setColor(0.12, 0.13, 0.18, 0.95)
+        love.graphics.rectangle("fill", x, y, cardW, cardH)
+        love.graphics.setColor(0.95, 0.78, 0.35)
+        love.graphics.setLineWidth(2)
+        love.graphics.rectangle("line", x, y, cardW, cardH)
+        love.graphics.setColor(1, 0.9, 0.5)
+        love.graphics.setFont(Fonts.get(18))
+        love.graphics.printf(tostring(index), x, y + 10, cardW, "center")
+        love.graphics.setColor(1, 1, 1)
+        love.graphics.setFont(Fonts.get(14))
+        love.graphics.printf(card.name, x + 10, y + 44, cardW - 20, "center")
+        love.graphics.setColor(0.8, 0.82, 0.9)
+        love.graphics.setFont(Fonts.get(12))
+        love.graphics.printf(card.desc, x + 12, y + 78, cardW - 24, "center")
+    end
+    love.graphics.setLineWidth(1)
+end
+
 function GameScene:draw()
-    -- Draw background
     love.graphics.setColor(30, 30, 40)
     love.graphics.rectangle("fill", 0, 0, 800, 600)
+
+    local ox, oy = Feel.offset()
+    love.graphics.push()
+    love.graphics.translate(math.floor(ox + 0.5), math.floor(oy + 0.5))
+
+    -- Draw background
+    love.graphics.setColor(30, 30, 40)
+    love.graphics.rectangle("fill", -32, -32, 864, 664)
 
     -- Draw grid pattern
     love.graphics.setColor(40, 40, 50)
@@ -707,7 +1186,8 @@ function GameScene:draw()
     end
 
     for _, enemy in ipairs(self.enemies) do
-        Sprites.drawEnemy(enemy)
+        local sx, sy = self:enemyScale(enemy)
+        Sprites.drawEnemy(enemy, sx, sy)
 
         local healthPercent = enemy.health / enemy.maxHealth
         love.graphics.setColor(100, 0, 0)
@@ -731,10 +1211,16 @@ function GameScene:draw()
         end
     end
 
-    Sprites.drawHero(self.player.x, self.player.y, self.player.w, self.player.h, self.player.angle)
+    self:drawTelegraphs()
+
+    local blink = self.player.hurtTimer > 0 and math.floor(Feel.time * 16) % 2 == 0
+    if not blink then
+        local sx, sy = self:heroScale()
+        Sprites.drawHero(self.player.x, self.player.y, self.player.w, self.player.h, self.player.angle, sx, sy)
+    end
 
     for _, proj in ipairs(self.projectiles) do
-        Sprites.drawProjectile(proj.x, proj.y)
+        Sprites.drawProjectile(proj.x, proj.y, proj.angle or 0)
     end
 
     for _, grenade in ipairs(self.grenades) do
@@ -745,6 +1231,7 @@ function GameScene:draw()
         Sprites.drawExplosion(explosion.x, explosion.y, explosion.timer, explosion.duration, explosion.radius)
     end
 
+    self:drawMuzzles()
     Particles.draw(self.particles)
 
     for _, floater in ipairs(self.floatingTexts) do
@@ -754,6 +1241,8 @@ function GameScene:draw()
         love.graphics.printf(floater.text, floater.x - 30, floater.y, 60, "center")
     end
 
+    love.graphics.pop()
+
     love.graphics.setColor(255, 255, 255)
     love.graphics.setFont(Fonts.get(16))
     love.graphics.print("Wave: " .. self.wave, 10, 50)
@@ -761,18 +1250,26 @@ function GameScene:draw()
     love.graphics.print("Gold: " .. (Game.currency or 0), 10, 90)
 
     -- Health bar
+    local healthRatio = 0
+    if self.player.maxHealth > 0 then
+        healthRatio = math.max(0, self.player.health / self.player.maxHealth)
+    end
     love.graphics.setColor(100, 0, 0)
     love.graphics.rectangle("fill", 10, 115, 200, 15)
     love.graphics.setColor(0, 200, 0)
-    love.graphics.rectangle("fill", 10, 115, 200 * (self.player.health / self.player.maxHealth), 15)
+    love.graphics.rectangle("fill", 10, 115, 200 * healthRatio, 15)
     love.graphics.setColor(255, 255, 255)
     love.graphics.setFont(Fonts.get(12))
-    love.graphics.print("HP: " .. math.floor(self.player.health) .. "/" .. self.player.maxHealth, 15, 116)
+    love.graphics.print("HP: " .. math.floor(math.max(0, self.player.health)) .. "/" .. self.player.maxHealth, 15, 116)
 
     if self.player.weapon then
         love.graphics.print("Weapon: " .. self.player.weapon.name, 10, 135)
-        love.graphics.print("Damage: " .. math.floor(self.player.weapon.damage), 10, 155)
-        love.graphics.print("Ammo: " .. self.player.weapon.ammo .. "/" .. self.player.weapon.magSize, 10, 175)
+        love.graphics.print("Damage: " .. math.floor(self:weaponDamage()), 10, 155)
+        if self.player.reloadTimer > 0 then
+            love.graphics.print("Reloading...", 10, 175)
+        else
+            love.graphics.print("Ammo: " .. self.player.weapon.ammo .. "/" .. self.player.weapon.magSize, 10, 175)
+        end
     end
 
     love.graphics.print("Grenades: " .. self.player.grenades .. " (G)", 10, 195)
@@ -786,6 +1283,29 @@ function GameScene:draw()
     love.graphics.setFont(Fonts.get(10))
     love.graphics.print("Level " .. self.player.level .. "  XP: " .. math.floor(self.player.xp) .. "/" .. self.player.nextLevelXp, 10, 241)
 
+    if self.pendingGun and self.pendingTimer > 0 and self.player.weapon then
+        local gun = self.pendingGun
+        local current = self.player.weapon
+        love.graphics.setColor(255, 230, 160)
+        love.graphics.setFont(Fonts.get(12))
+        love.graphics.printf(
+            string.format(
+                "NEW %s   DMG %d vs %d   RATE %.2f vs %.2f   [Q] equip",
+                gun.name,
+                math.floor(gun.damage),
+                math.floor(current.damage),
+                gun.fireRate,
+                current.fireRate
+            ),
+            0,
+            560,
+            800,
+            "center"
+        )
+    end
+
+    Feel.drawFlash()
+
     if self.waveClearTimer > 0 then
         love.graphics.setColor(0, 0, 0, 120)
         love.graphics.rectangle("fill", 0, 0, 800, 600)
@@ -798,6 +1318,8 @@ function GameScene:draw()
         love.graphics.setFont(Fonts.get(12))
         love.graphics.printf("Next wave incoming...", 0, 290, 800, "center")
     end
+
+    self:drawLevelUp()
 
     if self.dead then
         love.graphics.setColor(0, 0, 0, 180)
@@ -824,33 +1346,62 @@ function GameScene:keypressed(key)
         return
     end
 
+    if self.levelUpActive then
+        if key == "1" or key == "kp1" then
+            self:applyLevelChoice(1)
+        elseif key == "2" or key == "kp2" then
+            self:applyLevelChoice(2)
+        elseif key == "3" or key == "kp3" then
+            self:applyLevelChoice(3)
+        end
+        return
+    end
+
     if key == "r" then
         self:reloadWeapon()
     elseif key == "g" then
         self:throwGrenade()
+    elseif key == "q" then
+        self:equipPending()
     elseif key == "escape" then
         self:returnToHQ(false)
     end
 end
 
 function GameScene:mousepressed(x, y, button)
+    if self.dead or self.levelUpActive then
+        return
+    end
     if button == 1 then
-        self:shoot()
+        self.fireBuffer = FIRE_BUFFER
+        self:tryShoot()
     end
 end
 
 function GameScene:returnToHQ(wasDeath)
     if wasDeath then
         Game.wave = 1
+        local shopHealth = PlayerStats.getMaxHealth(100)
+        Game.player = {
+            health = shopHealth,
+            maxHealth = shopHealth,
+            weapon = self.player.weapon
+        }
     else
         Game.bestWave = math.max(Game.bestWave or 1, self.wave)
+        Game.player = {
+            health = math.max(1, self.player.health),
+            maxHealth = self.player.maxHealth,
+            weapon = self.player.weapon,
+            bonusDamage = self.player.bonusDamage or 0,
+            bonusFireRate = self.player.bonusFireRate or 0,
+            bonusSpeed = self.player.bonusSpeed or 0,
+            bonusSpread = self.player.bonusSpread or 1,
+            bonusHealth = self.player.bonusHealth or 0,
+            bonusGrenades = self.player.bonusGrenades or 0
+        }
     end
 
-    Game.player = {
-        health = wasDeath and self.player.maxHealth or math.max(1, self.player.health),
-        maxHealth = self.player.maxHealth,
-        weapon = self.player.weapon
-    }
     Game.equippedWeapon = table.copy(self.player.weapon)
 
     Save.save()
