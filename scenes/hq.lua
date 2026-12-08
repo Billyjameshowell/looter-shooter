@@ -5,6 +5,8 @@ local PlayerStats = require("utils.player_stats")
 local Save = require("utils.save")
 local Fonts = require("utils.fonts")
 local Sprites = require("utils.sprites")
+local Visuals = require("utils.visuals")
+local Screen = require("utils.screen")
 
 HQScene = {
     player = nil,
@@ -30,11 +32,11 @@ function HQScene:load()
     local currentHealth = Game.player and Game.player.health or maxHealth
 
     self.player = {
-        x = 400,
-        y = 300,
-        w = 32,
-        h = 32,
-        speed = 200,
+        x = 382,
+        y = 290,
+        w = 36,
+        h = 52,
+        speed = 230,
         health = math.min(currentHealth, maxHealth),
         maxHealth = maxHealth,
         angle = 0,
@@ -54,7 +56,7 @@ function HQScene:load()
         store = {x = 100, y = 150, w = 100, h = 80, label = "STORE", color = {100, 200, 100}},
         bar = {x = 600, y = 150, w = 120, h = 80, label = "BAR (Joe)", color = {200, 150, 100}},
         vault = {x = 350, y = 80, w = 140, h = 60, label = "GUN VAULT", color = {150, 100, 200}},
-        mission = {x = 350, y = 500, w = 140, h = 60, label = "START MISSION", color = {200, 80, 80}}
+        mission = {x = 318, y = 430, w = 164, h = 72, label = "START MISSION", color = {200, 80, 80}}
     }
 
     -- NPCs
@@ -74,6 +76,8 @@ function HQScene:load()
     self.barQuote = ""
     self.barMessage = ""
     self.barMessageTimer = 0
+    self.time = 0
+    love.mouse.setVisible(true)
 end
 
 function HQScene:getShopMenuItems()
@@ -103,6 +107,7 @@ function HQScene:hasUpgrade(upgradeType)
 end
 
 function HQScene:update(dt)
+    self.time = (self.time or 0) + dt
     if self.shopMessageTimer > 0 then
         self.shopMessageTimer = self.shopMessageTimer - dt
     end
@@ -137,253 +142,238 @@ function HQScene:update(dt)
     self.player.angle = math.angle(
         self.player.x + self.player.w/2,
         self.player.y + self.player.h/2,
-        love.mouse.getX(),
-        love.mouse.getY()
+        Screen.mouse()
     )
 end
 
-function HQScene:draw()
-    -- Draw background
-    love.graphics.setColor(40, 40, 50)
-    love.graphics.rectangle("fill", 0, 0, 800, 600)
-
-    -- Draw floor pattern
-    love.graphics.setColor(50, 50, 60)
-    for x = 0, 800, 40 do
-        for y = 0, 600, 40 do
-            if (x + y) % 80 == 0 then
-                love.graphics.rectangle("fill", x, y, 40, 40)
-            end
-        end
-    end
-
-    -- Draw zones
+function HQScene:nearestZone()
+    local px = self.player.x + self.player.w / 2
+    local py = self.player.y + self.player.h / 2
+    local bestName, bestDist
     for name, zone in pairs(self.zones) do
-        love.graphics.setColor(zone.color[1], zone.color[2], zone.color[3], 100)
-        love.graphics.rectangle("fill", zone.x, zone.y, zone.w, zone.h)
-
-        love.graphics.setColor(255, 255, 255)
-        love.graphics.setFont(Fonts.get(14))
-        love.graphics.printf(zone.label, zone.x, zone.y + zone.h/2 - 7, zone.w, "center")
+        local dist = math.sqrt((px - (zone.x + zone.w / 2)) ^ 2 + (py - (zone.y + zone.h / 2)) ^ 2)
+        if dist < 90 and (not bestDist or dist < bestDist) then
+            bestName = name
+            bestDist = dist
+        end
     end
+    return bestName
+end
 
-    -- Draw NPCs
-    for name, npc in pairs(self.npcs) do
-        local spriteName = (name == "joe") and "joe" or "dealer"
-        Sprites.drawNpc(spriteName, npc.x - 20, npc.y - 20, npc.w + 40, npc.h + 40)
-
-        love.graphics.setColor(255, 255, 255)
-        love.graphics.setFont(Fonts.get(12))
-        love.graphics.printf(npc.name, npc.x - 20, npc.y - 15, 70, "center")
+function HQScene:drawVaultDoor(hot)
+    local x, y, w, h = 352, 64, 148, 108
+    love.graphics.setColor(0, 0, 0, 0.35)
+    love.graphics.rectangle("fill", x + 5, y + 6, w, h, 8, 8)
+    love.graphics.setColor(0.24, 0.2, 0.18, 1)
+    love.graphics.rectangle("fill", x, y, w, h, 8, 8)
+    love.graphics.setColor(0.12, 0.11, 0.14, 1)
+    love.graphics.rectangle("fill", x + 12, y + 12, w - 24, h - 20, 4, 4)
+    love.graphics.setColor(0.4, 0.34, 0.28, 0.9)
+    love.graphics.rectangle("fill", x + 12, y + 12, w - 24, 3)
+    love.graphics.setColor(0.62, 0.5, 0.28, 1)
+    for _, rivetX in ipairs({22, w - 22}) do
+        for _, rivetY in ipairs({24, 54, 84}) do
+            love.graphics.circle("fill", x + rivetX, y + rivetY, 2.4)
+            love.graphics.setColor(1, 0.9, 0.6, 0.7)
+            love.graphics.circle("fill", x + rivetX - 0.6, y + rivetY - 0.6, 0.8)
+            love.graphics.setColor(0.62, 0.5, 0.28, 1)
+        end
     end
-
-    Sprites.drawHero(self.player.x, self.player.y, self.player.w, self.player.h, self.player.angle)
-
-    -- Draw HQ UI
-    love.graphics.setColor(255, 255, 255)
-    love.graphics.setFont(Fonts.get(16))
-    love.graphics.print("💀 HQ - Safe Zone", 10, 50)
-
-    love.graphics.setFont(Fonts.get(12))
-    love.graphics.print("Currency: " .. Game.currency, 10, 75)
-    love.graphics.print("Loot Collected: " .. #Game.collectedGuns, 10, 95)
-    love.graphics.print("Best Wave: " .. (Game.bestWave or 1), 10, 115)
-
-    if Game.equippedWeapon then
-        love.graphics.print("Equipped: " .. Game.equippedWeapon.name, 10, 135)
+    local cx, cy = x + w / 2, y + 68
+    love.graphics.setLineWidth(2)
+    love.graphics.circle("line", cx, cy, 16)
+    love.graphics.circle("fill", cx, cy, 3)
+    love.graphics.line(cx - 14, cy, cx + 14, cy)
+    love.graphics.line(cx, cy - 14, cx, cy + 14)
+    love.graphics.setLineWidth(1)
+    local pulse = Visuals.flicker(self.time or 0, 2.4, 0.4)
+    love.graphics.setColor(0.62, 0.28, 1, 0.4 + pulse * 0.45)
+    love.graphics.rectangle("fill", cx - 10, y + 22, 20, 8, 1, 1)
+    if hot then
+        love.graphics.setColor(1, 0.86, 0.45, 1)
+    else
+        love.graphics.setColor(0.55, 0.42, 0.22, 0.95)
     end
+    love.graphics.rectangle("line", x + 0.5, y + 0.5, w - 1, h - 1, 8, 8)
+    Visuals.sign(x + w / 2, y - 18, "VAULT", hot)
+end
 
-    if #Game.collectedGuns > 0 then
-        love.graphics.print("Recent:", 10, 155)
-        for i = 1, math.min(5, #Game.collectedGuns) do
-            local gun = Game.collectedGuns[#Game.collectedGuns - i + 1]
-            local rarityColor = Colors[gun.rarity] or Colors.common
-            love.graphics.setColor(rarityColor[1], rarityColor[2], rarityColor[3])
-            love.graphics.print("  " .. gun.name, 10, 170 + i * 15)
+function HQScene:drawMissionGate(hot)
+    local zone = self.zones.mission
+    local x, y, w, h = zone.x, zone.y, zone.w, zone.h
+    love.graphics.setColor(0.08, 0.05, 0.05, 1)
+    love.graphics.rectangle("fill", x, y, w, h, 3, 3)
+    for i = 0, 6 do
+        if i % 2 == 0 then
+            love.graphics.setColor(0.75, 0.18, 0.12, 0.85)
+        else
+            love.graphics.setColor(0.18, 0.08, 0.06, 0.9)
+        end
+        love.graphics.rectangle("fill", x + 8 + i * 22, y + h - 16, 18, 8)
+    end
+    local pulse = Visuals.flicker(self.time or 0, 7, 0.5)
+    love.graphics.setColor(1, 0.25, 0.15, 0.4 + pulse * 0.5)
+    love.graphics.circle("fill", x + 16, y + 16, 5)
+    love.graphics.circle("fill", x + w - 16, y + 16, 5)
+    love.graphics.setColor(hot and 1 or 0.7, hot and 0.45 or 0.22, 0.16, 1)
+    love.graphics.setLineWidth(2)
+    love.graphics.rectangle("line", x + 1, y + 1, w - 2, h - 2, 3, 3)
+    love.graphics.setLineWidth(1)
+    Visuals.sign(x + w / 2, y - 18, "DEPLOY", hot)
+end
+
+function HQScene:draw()
+    Visuals.drawBackdrop(Visuals.hideoutCanvas())
+    local time = self.time or 0
+    local near = self:nearestZone()
+    Visuals.glow(170, 160, 100, {1, 0.62, 0.28}, 0.42 * Visuals.flicker(time, 3.2, 0.22))
+    Visuals.glow(680, 160, 110, {1, 0.5, 0.18}, 0.48 * Visuals.flicker(time, 2.6, 0.2))
+    Visuals.glow(430, 90, 46, {0.65, 0.35, 1}, 0.28 * Visuals.flicker(time, 2, 0.35))
+
+    self:drawVaultDoor(near == "vault")
+    self:drawMissionGate(near == "mission")
+
+    local actors = {
+        {kind = "npc", id = "dealer", npc = self.npcs.shopkeeper, label = "ARMS", hot = near == "store"},
+        {kind = "npc", id = "joe", npc = self.npcs.joe, label = "JOE'S", hot = near == "bar"},
+        {kind = "hero"}
+    }
+    table.sort(actors, function(a, b)
+        local ay = a.kind == "hero" and (self.player.y + self.player.h) or (a.npc.y + a.npc.h)
+        local by = b.kind == "hero" and (self.player.y + self.player.h) or (b.npc.y + b.npc.h)
+        return ay < by
+    end)
+
+    for _, actor in ipairs(actors) do
+        if actor.kind == "hero" then
+            Sprites.drawHero(self.player.x, self.player.y, self.player.w, self.player.h, self.player.angle)
+        else
+            local npc = actor.npc
+            Sprites.drawNpc(actor.id, npc.x, npc.y, npc.w, npc.h)
+            local image = Sprites.images.npcs[actor.id]
+            local top = npc.y + npc.h / 2
+            if image then
+                top = top - image:getHeight() / 2
+            end
+            Visuals.sign(npc.x + npc.w / 2, top - 18, actor.label, actor.hot)
         end
     end
 
-    -- Draw shop UI if open
+    Visuals.grade()
+    Visuals.vignette(0, time)
+
+    Visuals.panel(12, 12, 210, 28)
+    love.graphics.setFont(Fonts.get(16))
+    Visuals.text("HIDEOUT", 20, 16, {0.98, 0.9, 0.7}, 190, "center")
+
+    Visuals.panel(12, 548, 776, 40)
+    love.graphics.setFont(Fonts.get(8))
+    Visuals.text("GOLD  " .. Visuals.comma(Game.currency or 0), 24, 556, {1, 0.84, 0.38})
+    Visuals.text("LOOT  " .. #Game.collectedGuns, 24, 570, {0.9, 0.86, 0.75})
+    Visuals.text("BEST  " .. (Game.bestWave or 1), 180, 556, {0.9, 0.86, 0.75})
+    local equipped = Game.equippedWeapon and Game.equippedWeapon.name or "STARTER PISTOL"
+    Visuals.text(equipped, 180, 570, Game.equippedWeapon and Visuals.rarity(Game.equippedWeapon.rarity) or {0.8, 0.8, 0.8}, 250, "left")
+
     if self.shopOpen then
         self:drawShop()
     elseif self.barOpen then
         self:drawBar()
     else
-        -- Draw interaction hint
-        love.graphics.setColor(200, 200, 200)
-        love.graphics.setFont(Fonts.get(10))
-        love.graphics.printf("Press E near zone to interact", 0, 580, 800, "center")
+        local prompts = {
+            store = "E    BROWSE THE ARMORY",
+            bar = "E    TALK TO JOE",
+            vault = "E    OPEN THE VAULT",
+            mission = "E    DEPLOY"
+        }
+        love.graphics.setFont(Fonts.get(8))
+        local hint = (near and prompts[near]) or "WASD MOVE     E INTERACT"
+        local hintColor = near and {1, 0.92, 0.7} or {0.75, 0.68, 0.55}
+        Visuals.text(hint, 430, 562, hintColor, 340, "right")
+    end
+end
+
+function HQScene:drawMenuRows(items, selection, x, y, width, rowH, mode)
+    for i, item in ipairs(items) do
+        local rowY = y + (i - 1) * (rowH + 6)
+        local selected = i == selection
+        if selected then
+            love.graphics.setColor(0.32, 0.22, 0.1, 1)
+        else
+            love.graphics.setColor(0.15, 0.12, 0.09, 1)
+        end
+        love.graphics.rectangle("fill", x, rowY, width, rowH, 2, 2)
+        local accent = item.rarity and Visuals.rarity(item.rarity) or {0.78, 0.56, 0.24}
+        Visuals.color(accent)
+        love.graphics.rectangle("fill", x + 1, rowY + 5, 3, rowH - 10)
+        love.graphics.setColor(selected and 0.95 or 0.42, selected and 0.74 or 0.32, 0.2, 1)
+        love.graphics.rectangle("line", x + 0.5, rowY + 0.5, width - 1, rowH - 1, 2, 2)
+
+        love.graphics.setFont(Fonts.get(8))
+        Visuals.text(item.name, x + 14, rowY + 6, {1, 0.96, 0.9}, width - 130, "left")
+
+        local detail = item.description
+        if not detail and item.damage then
+            detail = "DMG " .. item.damage .. "    MAG " .. item.magSize
+        end
+        if detail then
+            Visuals.text(detail, x + 14, rowY + 20, {0.68, 0.62, 0.52}, width - 140, "left")
+        end
+
+        if item.price then
+            local price = tostring(item.price) .. " G"
+            local priceColor = {1, 0.84, 0.38}
+            if mode == "upgrades" and item.type and self:hasUpgrade(item.type) then
+                price = "OWNED"
+                priceColor = {0.5, 0.85, 0.45}
+            elseif Game.currency < item.price then
+                priceColor = {0.85, 0.4, 0.32}
+            end
+            Visuals.text(price, x + width - 110, rowY + 12, priceColor, 96, "right")
+        end
     end
 end
 
 function HQScene:drawShop()
-    local cfg = {
-        width = 600,
-        height = 400,
-        x = (800 - 600) / 2,
-        y = (600 - 400) / 2,
-        padding = 20,
-        buttonHeight = 35,
-        buttonGap = 5
-    }
+    Visuals.dim()
+    local items = self:getShopMenuItems()
+    local x, w = 100, 600
+    local h = 108 + #items * 48
+    local y = math.floor((600 - h) / 2)
+    Visuals.panel(x, y, w, h)
+    local titles = {main = "THE ARMORY", guns = "GUNS FOR SALE", upgrades = "FIELD UPGRADES"}
+    love.graphics.setFont(Fonts.get(16))
+    Visuals.text(titles[self.shopMode] or "STORE", x, y + 16, {1, 0.86, 0.48}, w, "center")
+    love.graphics.setFont(Fonts.get(8))
+    Visuals.text("GOLD  " .. Visuals.comma(Game.currency or 0), x + 20, y + 42, {1, 0.84, 0.38}, w - 40, "center")
 
-    -- Dark overlay
-    love.graphics.setColor(0, 0, 0, 180)
-    love.graphics.rectangle("fill", 0, 0, 800, 600)
+    self:drawMenuRows(items, self.shopSelection, x + 24, y + 64, w - 48, 42, self.shopMode)
 
-    -- Shop box background
-    love.graphics.setColor(30, 25, 20)
-    love.graphics.rectangle("fill", cfg.x, cfg.y, cfg.width, cfg.height)
-
-    -- Box border
-    love.graphics.setColor(200, 160, 80)
-    love.graphics.setLineWidth(3)
-    love.graphics.rectangle("line", cfg.x, cfg.y, cfg.width, cfg.height)
-
-    -- Title
-    if self.shopMode == "main" then
-        love.graphics.setColor(255, 200, 100)
-        love.graphics.setFont(Fonts.get(18))
-        love.graphics.printf("STORE", cfg.x, cfg.y + cfg.padding, cfg.width, "center")
-    elseif self.shopMode == "guns" then
-        love.graphics.setColor(255, 200, 100)
-        love.graphics.setFont(Fonts.get(18))
-        love.graphics.printf("GUNS FOR SALE", cfg.x, cfg.y + cfg.padding, cfg.width, "center")
-    elseif self.shopMode == "upgrades" then
-        love.graphics.setColor(255, 200, 100)
-        love.graphics.setFont(Fonts.get(18))
-        love.graphics.printf("UPGRADES", cfg.x, cfg.y + cfg.padding, cfg.width, "center")
-    end
-
-    -- Display currency
-    love.graphics.setColor(200, 200, 100)
-    love.graphics.setFont(Fonts.get(12))
-    love.graphics.printf("Currency: " .. Game.currency, cfg.x, cfg.y + cfg.padding + 25, cfg.width, "center")
-
-    -- Draw menu items or shop items
-    local itemY = cfg.y + cfg.padding + 55
-    local itemsToShow = self:getShopMenuItems()
-
-    -- Draw items
-    for i, item in ipairs(itemsToShow) do
-        local btnY = itemY + (i - 1) * (cfg.buttonHeight + cfg.buttonGap)
-        local btnX = cfg.x + cfg.padding
-        local btnW = cfg.width - cfg.padding * 2
-
-        -- Highlight selected
-        if i == self.shopSelection then
-            love.graphics.setColor(100, 80, 40)
-            love.graphics.rectangle("fill", btnX, btnY, btnW, cfg.buttonHeight)
-
-            -- Selection indicator
-            love.graphics.setColor(255, 200, 50)
-            love.graphics.polygon("fill",
-                btnX + 5, btnY + cfg.buttonHeight / 2 - 3,
-                btnX + 10, btnY + cfg.buttonHeight / 2,
-                btnX + 5, btnY + cfg.buttonHeight / 2 + 3
-            )
-        else
-            love.graphics.setColor(50, 45, 40)
-            love.graphics.rectangle("fill", btnX, btnY, btnW, cfg.buttonHeight)
-        end
-
-        -- Button border
-        love.graphics.setColor(100, 80, 50)
-        love.graphics.setLineWidth(1)
-        love.graphics.rectangle("line", btnX, btnY, btnW, cfg.buttonHeight)
-
-        -- Button text
-        love.graphics.setColor(255, 255, 255)
-        love.graphics.setFont(Fonts.get(11))
-        love.graphics.printf(item.name, btnX + 15, btnY + 10, 250, "left")
-
-        -- Show price (if not main menu)
-        if item.price then
-            love.graphics.setColor(200, 200, 100)
-            local priceText = "$" .. item.price
-            if self.shopMode == "upgrades" and item.type and self:hasUpgrade(item.type) then
-                priceText = "OWNED"
-            end
-            love.graphics.printf(priceText, btnX + 300, btnY + 10, 250, "left")
-        end
-
-        -- Show description
-        if item.description then
-            love.graphics.setColor(150, 150, 150)
-            love.graphics.setFont(Fonts.get(9))
-            love.graphics.printf(item.description, btnX + 15, btnY + 20, 350, "left")
-        end
-    end
-
-    -- Draw feedback message
     if self.shopMessageTimer > 0 then
-        love.graphics.setColor(100, 255, 100)
-        love.graphics.setFont(Fonts.get(10))
-        love.graphics.printf(self.shopMessage, cfg.x, cfg.y + cfg.height - 30, cfg.width, "center")
+        love.graphics.setFont(Fonts.get(8))
+        Visuals.text(self.shopMessage, x, y + h - 36, {0.55, 0.9, 0.5}, w, "center")
     end
-
-    -- Draw instructions
-    love.graphics.setColor(180, 180, 180)
-    love.graphics.setFont(Fonts.get(9))
-    love.graphics.printf("↑↓ Navigate | ENTER Buy | ESC Close", cfg.x, cfg.y + cfg.height - 12, cfg.width, "center")
+    love.graphics.setFont(Fonts.get(8))
+    Visuals.text("UP DOWN NAVIGATE     ENTER BUY     ESC BACK", x, y + h - 18, {0.7, 0.64, 0.52}, w, "center")
 end
 
 function HQScene:drawBar()
-    local cfg = Dialogue.getBoxConfig()
-    local menuItems = Dialogue.getDrinkMenu()
+    Visuals.dim()
+    local x, y, w, h = 120, 90, 560, 400
+    Visuals.panel(x, y, w, h, {0.85, 0.5, 0.22})
+    love.graphics.setFont(Fonts.get(16))
+    Visuals.text("JOE'S BAR", x, y + 16, {1, 0.86, 0.62}, w, "center")
+    love.graphics.setFont(Fonts.get(8))
+    Visuals.text(self.barQuote or "", x + 24, y + 46, {0.9, 0.84, 0.74}, w - 48, "left")
 
-    love.graphics.setColor(0, 0, 0, 180)
-    love.graphics.rectangle("fill", 0, 0, 800, 600)
+    local items = Dialogue.getDrinkMenu()
+    self:drawMenuRows(items, self.barSelection, x + 24, y + 110, w - 48, 40, "bar")
 
-    love.graphics.setColor(35, 25, 20)
-    love.graphics.rectangle("fill", cfg.x, cfg.y, cfg.width, cfg.height)
-
-    love.graphics.setColor(180, 120, 80)
-    love.graphics.setLineWidth(3)
-    love.graphics.rectangle("line", cfg.x, cfg.y, cfg.width, cfg.height)
-
-    love.graphics.setColor(255, 220, 180)
-    love.graphics.setFont(Fonts.get(18))
-    love.graphics.printf("JOE'S BAR", cfg.x, cfg.y + cfg.padding, cfg.width, "center")
-
-    love.graphics.setColor(220, 220, 220)
-    love.graphics.setFont(Fonts.get(11))
-    love.graphics.printf(self.barQuote, cfg.x + cfg.padding, cfg.y + 45, cfg.width - cfg.padding * 2, "left")
-
-    local itemY = cfg.y + 95
-    for i, item in ipairs(menuItems) do
-        local btnY = itemY + (i - 1) * (cfg.buttonHeight + cfg.buttonGap)
-        local btnX = cfg.x + cfg.padding
-        local btnW = cfg.width - cfg.padding * 2
-
-        if i == self.barSelection then
-            love.graphics.setColor(90, 60, 40)
-            love.graphics.rectangle("fill", btnX, btnY, btnW, cfg.buttonHeight)
-        else
-            love.graphics.setColor(55, 40, 30)
-            love.graphics.rectangle("fill", btnX, btnY, btnW, cfg.buttonHeight)
-        end
-
-        love.graphics.setColor(120, 90, 60)
-        love.graphics.rectangle("line", btnX, btnY, btnW, cfg.buttonHeight)
-
-        love.graphics.setColor(255, 255, 255)
-        love.graphics.setFont(Fonts.get(11))
-        love.graphics.printf(item.name, btnX + 10, btnY + 8, btnW - 20, "left")
-    end
-
-    love.graphics.setColor(180, 180, 180)
-    love.graphics.setFont(Fonts.get(9))
-    love.graphics.printf("HP: " .. math.floor(self.player.health) .. "/" .. self.player.maxHealth, cfg.x, cfg.y + cfg.height - 28, cfg.width, "center")
-
+    love.graphics.setFont(Fonts.get(8))
+    Visuals.text("HP  " .. math.floor(self.player.health) .. " / " .. self.player.maxHealth, x, y + h - 36, {0.85, 0.9, 0.75}, w, "center")
     if self.barMessageTimer > 0 then
-        love.graphics.setColor(120, 255, 120)
-        love.graphics.setFont(Fonts.get(10))
-        love.graphics.printf(self.barMessage, cfg.x, cfg.y + cfg.height - 42, cfg.width, "center")
+        Visuals.text(self.barMessage, x, y + h - 50, {0.55, 0.95, 0.55}, w, "center")
     end
-
-    love.graphics.setColor(180, 180, 180)
-    love.graphics.printf("↑↓ Navigate | ENTER Select | ESC Close", cfg.x, cfg.y + cfg.height - 12, cfg.width, "center")
+    Visuals.text("UP DOWN NAVIGATE     ENTER SELECT     ESC CLOSE", x, y + h - 18, {0.7, 0.64, 0.52}, w, "center")
 end
 
 function HQScene:openBar()

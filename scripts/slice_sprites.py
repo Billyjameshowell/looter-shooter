@@ -1,105 +1,183 @@
 #!/usr/bin/env python3
-"""Slice approved concept art into game-ready sprite PNGs."""
+"""Rebuild transparent gameplay sprites from the in-repo sheets.
 
+Hero and combat FX are cut out of the half-resolution sheets. Enemies and
+NPCs only exist as individual frames, so those are keyed and pixel-doubled
+to sit at the same scale as the hero cutouts.
+"""
+
+from collections import deque
 from pathlib import Path
 
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
-ART = Path("/opt/cursor/artifacts/assets")
-OUT = ROOT / "assets" / "sprites"
+SPRITES = ROOT / "assets" / "sprites"
+
+HERO_FRAMES = [
+    ("down", (60, 51, 210, 225)),
+    ("down_right", (231, 50, 390, 230)),
+    ("right", (431, 50, 576, 234)),
+    ("up_right", (589, 56, 716, 229)),
+    ("up", (46, 266, 189, 443)),
+    ("up_left", (236, 267, 357, 439)),
+    ("left", (410, 265, 546, 443)),
+    ("down_left", (598, 267, 719, 447)),
+]
+
+FX_FRAMES = {
+    "bullet": (71, 86, 167, 106),
+    "spark": (217, 32, 343, 149),
+    "splatter_green": (390, 16, 560, 175),
+    "splatter_red": (560, 16, 750, 175),
+    "grenade": (65, 200, 127, 301),
+    "explosion_1": (193, 245, 250, 295),
+    "explosion_2": (298, 225, 383, 303),
+    "explosion_3": (422, 198, 524, 298),
+    "explosion_4": (580, 178, 705, 301),
+    "chest_common": (35, 350, 161, 471),
+    "chest_rare": (172, 347, 302, 475),
+    "chest_epic": (314, 347, 445, 474),
+    "chest_legendary": (456, 347, 589, 475),
+    "chest_grail": (598, 344, 731, 475),
+}
 
 
-def save_crop(source: Path, box, dest: Path, size=None):
-    image = Image.open(source).convert("RGBA")
-    cropped = image.crop(box)
-    if size:
-        cropped = cropped.resize(size, Image.NEAREST)
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    cropped.save(dest)
-    print(f"wrote {dest} ({cropped.size[0]}x{cropped.size[1]})")
+def key_background(image, tolerance=18, max_channel=42):
+    image = image.convert("RGBA").copy()
+    pixels = image.load()
+    width, height = image.size
+    background = pixels[min(2, width - 1), min(2, height - 1)]
+
+    def is_background(color):
+        if color[3] == 0:
+            return False
+        if max(color[0], color[1], color[2]) > max_channel:
+            return False
+        return max(
+            abs(color[0] - background[0]),
+            abs(color[1] - background[1]),
+            abs(color[2] - background[2]),
+        ) <= tolerance
+
+    seen = bytearray(width * height)
+    queue = deque()
+
+    def push(x, y):
+        if 0 <= x < width and 0 <= y < height and not seen[y * width + x]:
+            seen[y * width + x] = 1
+            queue.append((x, y))
+
+    for x in range(width):
+        push(x, 0)
+        push(x, height - 1)
+    for y in range(height):
+        push(0, y)
+        push(width - 1, y)
+
+    while queue:
+        x, y = queue.popleft()
+        if is_background(pixels[x, y]):
+            pixels[x, y] = (0, 0, 0, 0)
+            push(x + 1, y)
+            push(x - 1, y)
+            push(x, y + 1)
+            push(x, y - 1)
+
+    return image
 
 
-def slice_all():
-    hero_src = ART / "player-bounty-hunter-style-a.png"
-    villains_src = ART / "villains-match-hero-style.png"
-    npcs_src = ART / "npcs-match-hero-style.png"
-    fx_src = ART / "combat-fx-loot-style-a.png"
+def keep_largest(image):
+    pixels = image.load()
+    width, height = image.size
+    seen = bytearray(width * height)
+    best = None
+    best_area = 0
 
-    # Hero turnaround: 4 columns x 2 rows on 1536x1024 canvas with margins.
-    frame_w, frame_h = 320, 420
-    start_x, start_y = 70, 90
-    directions = [
-        "down",
-        "down_right",
-        "right",
-        "up_right",
-        "up",
-        "up_left",
-        "left",
-        "down_left",
-    ]
-    for index, name in enumerate(directions):
-        col = index % 4
-        row = index // 4
-        x = start_x + col * 380
-        y = start_y + row * 470
-        save_crop(
-            hero_src,
-            (x, y, x + frame_w, y + frame_h),
-            OUT / "hero" / f"{name}.png",
-            (48, 64),
-        )
+    for y in range(height):
+        for x in range(width):
+            index = y * width + x
+            if seen[index] or pixels[x, y][3] < 20:
+                continue
+            queue = deque([(x, y)])
+            seen[index] = 1
+            area = 0
+            minx = maxx = x
+            miny = maxy = y
+            while queue:
+                cx, cy = queue.popleft()
+                area += 1
+                minx = min(minx, cx)
+                maxx = max(maxx, cx)
+                miny = min(miny, cy)
+                maxy = max(maxy, cy)
+                for nx, ny in ((cx + 1, cy), (cx - 1, cy), (cx, cy + 1), (cx, cy - 1)):
+                    if 0 <= nx < width and 0 <= ny < height:
+                        neighbor = ny * width + nx
+                        if not seen[neighbor] and pixels[nx, ny][3] >= 20:
+                            seen[neighbor] = 1
+                            queue.append((nx, ny))
+            if area > best_area:
+                best_area = area
+                best = (minx, miny, maxx + 1, maxy + 1)
 
-    save_crop(
-        hero_src,
-        (start_x, start_y, start_x + frame_w, start_y + frame_h),
-        OUT / "hero" / "default.png",
-        (48, 64),
-    )
+    if not best:
+        return image
+    return image.crop(best)
 
-    # Villains: three equal characters across the sheet.
-    villain_boxes = [
-        ("enemy_melee", (40, 120, 500, 920)),
-        ("enemy_ranged", (520, 120, 980, 920)),
-        ("enemy_boss", (1000, 80, 1500, 960)),
-    ]
-    villain_sizes = {
-        "enemy_melee": (40, 48),
-        "enemy_ranged": (40, 48),
-        "enemy_boss": (64, 64),
-    }
-    for name, box in villain_boxes:
-        save_crop(villains_src, box, OUT / "enemies" / f"{name}.png", villain_sizes[name])
 
-    # NPCs: left Joe, right dealer.
-    save_crop(npcs_src, (30, 120, 760, 980), OUT / "npcs" / "joe.png", (72, 72))
-    save_crop(npcs_src, (780, 120, 1510, 980), OUT / "npcs" / "dealer.png", (72, 72))
+def trim(image, pad=0):
+    box = image.getbbox()
+    if not box:
+        return image
+    x0, y0, x1, y1 = box
+    x0 = max(0, x0 - pad)
+    y0 = max(0, y0 - pad)
+    x1 = min(image.width, x1 + pad)
+    y1 = min(image.height, y1 + pad)
+    return image.crop((x0, y0, x1, y1))
 
-    # FX sheet rows.
-    fx_items = [
-        ("bullet", (40, 40, 260, 120), (16, 8)),
-        ("spark", (300, 30, 520, 150), (24, 24)),
-        ("splatter_green", (560, 30, 780, 150), (24, 24)),
-        ("splatter_red", (820, 30, 1040, 150), (24, 24)),
-        ("grenade", (40, 220, 180, 360), (16, 16)),
-        ("explosion_1", (220, 220, 360, 360), (32, 32)),
-        ("explosion_2", (400, 220, 540, 360), (32, 32)),
-        ("explosion_3", (580, 220, 720, 360), (32, 32)),
-        ("explosion_4", (760, 220, 900, 360), (32, 32)),
-        ("chest_common", (40, 520, 260, 760), (32, 32)),
-        ("chest_rare", (300, 520, 520, 760), (32, 32)),
-        ("chest_epic", (560, 520, 780, 760), (32, 32)),
-        ("chest_legendary", (820, 520, 1040, 760), (32, 32)),
-        ("chest_grail", (1080, 520, 1300, 760), (32, 32)),
-    ]
-    for name, box, size in fx_items:
-        save_crop(fx_src, box, OUT / "fx" / f"{name}.png", size)
 
-    # Combined atlases for Love2D (optional convenience sheets).
-    save_crop(hero_src, (0, 0, 1536, 1024), OUT / "sheets" / "hero_sheet.png", (768, 512))
-    save_crop(fx_src, (0, 0, 1536, 1024), OUT / "sheets" / "fx_sheet.png", (768, 512))
+def half_nearest(image):
+    return image.resize((max(1, image.width // 2), max(1, image.height // 2)), Image.NEAREST)
+
+
+def save(image, path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    image.save(path)
+    print(f"wrote {path.relative_to(ROOT)} ({image.width}x{image.height})")
+
+
+def rebuild():
+    hero_sheet = key_background(Image.open(SPRITES / "sheets" / "hero_sheet.png"))
+    fx_sheet = key_background(Image.open(SPRITES / "sheets" / "fx_sheet.png"))
+
+    for name, box in HERO_FRAMES:
+        frame = half_nearest(trim(hero_sheet.crop(box)))
+        save(frame, SPRITES / "hero" / f"{name}.png")
+        if name == "down":
+            save(frame, SPRITES / "hero" / "default.png")
+
+    for name, box in FX_FRAMES.items():
+        frame = trim(fx_sheet.crop(box), pad=1)
+        if name != "bullet":
+            frame = half_nearest(frame)
+        save(frame, SPRITES / "fx" / f"{name}.png")
+
+    for folder, names in (
+        ("enemies", ("enemy_melee", "enemy_ranged", "enemy_boss")),
+        ("npcs", ("joe", "dealer")),
+    ):
+        for name in names:
+            path = SPRITES / folder / f"{name}.png"
+            source = Image.open(path)
+            if source.mode != "RGBA" or min(pixel[3] for pixel in source.convert("RGBA").getdata()) > 250:
+                keyed = keep_largest(trim(key_background(source, tolerance=14, max_channel=30)))
+                keyed = keyed.resize((keyed.width * 2, keyed.height * 2), Image.NEAREST)
+                save(keyed, path)
+            else:
+                print(f"kept {path.relative_to(ROOT)} (already transparent)")
 
 
 if __name__ == "__main__":
-    slice_all()
+    rebuild()
