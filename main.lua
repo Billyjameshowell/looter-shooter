@@ -3,11 +3,11 @@
 
 local Save = require("utils.save")
 local Sprites = require("utils.sprites")
+local Screen = require("utils.screen")
 
 function love.load()
   love.window.setTitle("LooterShooter")
-  love.window.setMode(800, 600)
-  love.graphics.setDefaultFilter("nearest", "nearest")
+  Screen.init()
 
   -- Scenes pass 0-255 channels. New effects pass 0-1. Scale only the channels
   -- that are still in the old range so both can share one pipeline.
@@ -61,7 +61,9 @@ function love.update(dt)
 end
 
 function love.draw()
+  Screen.begin()
   SceneManager.draw()
+  Screen.present()
 end
 
 function love.keypressed(key)
@@ -69,7 +71,7 @@ function love.keypressed(key)
 end
 
 function love.mousepressed(x, y, button)
-  SceneManager.mousepressed(x, y, button)
+  SceneManager.mousepressed(x / Screen.scale, y / Screen.scale, button)
 end
 
 function love.quit()

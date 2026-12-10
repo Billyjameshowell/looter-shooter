@@ -4,6 +4,8 @@ local Save = require("utils.save")
 local Fonts = require("utils.fonts")
 local Particles = require("utils.particles")
 local Sprites = require("utils.sprites")
+local Visuals = require("utils.visuals")
+local Screen = require("utils.screen")
 local Feel = require("utils.feel")
 local Sfx = require("utils.sfx")
 local Motion = require("utils.motion")
@@ -89,6 +91,9 @@ function GameScene:load()
     self.levelUpActive = false
     self.levelUpQueue = 0
     self.levelChoices = nil
+    self.time = 0
+    self.decals = {}
+    self.healthShown = nil
     Feel.reset()
     Sfx.load()
 
@@ -98,11 +103,11 @@ function GameScene:load()
     local startingHealth = saved.health or maxHealth
 
     self.player = {
-        x = 400,
-        y = 300,
-        w = 32,
-        h = 32,
-        speed = 200,
+        x = 382,
+        y = 268,
+        w = 36,
+        h = 52,
+        speed = 245,
         vx = 0,
         vy = 0,
         health = math.min(startingHealth, maxHealth),
@@ -131,6 +136,7 @@ function GameScene:load()
     end
 
     Game.world:add(self.player, self.player.x, self.player.y, self.player.w, self.player.h)
+    love.mouse.setVisible(false)
     self:startWave()
 end
 
@@ -188,6 +194,8 @@ function GameScene:startWave()
     local enemyCount = 5 + (self.wave * 3)
     self.enemiesRemaining = enemyCount
     self.waveTimer = 0
+    self.waveBanner = 1.8
+    self.bannerText = "WAVE " .. self.wave
 
     print("=== WAVE " .. self.wave .. " ===")
     print("Enemies remaining: " .. enemyCount)
@@ -202,23 +210,29 @@ end
 function GameScene:spawnEnemy(isBoss)
     local edge = math.random(4)
     local x, y
-    if edge == 1 then x, y = math.random(800), -30
-    elseif edge == 2 then x, y = 830, math.random(600)
-    elseif edge == 3 then x, y = math.random(800), 630
-    else x, y = -30, math.random(600)
+    if edge == 1 then x, y = math.random(800), -70
+    elseif edge == 2 then x, y = 860, math.random(600)
+    elseif edge == 3 then x, y = math.random(800), 660
+    else x, y = -70, math.random(600)
     end
 
     local enemyType = isBoss and "boss" or (math.random() < 0.7 and "melee" or "ranged")
+    local ew, eh = 42, 46
+    if isBoss then
+        ew, eh = 72, 64
+    elseif enemyType == "melee" then
+        ew, eh = 52, 36
+    end
 
     local enemy = {
         x = x,
         y = y,
-        w = isBoss and 64 or 32,
-        h = isBoss and 64 or 32,
+        w = ew,
+        h = eh,
         type = enemyType,
         health = isBoss and 200 + (self.wave * 50) or 20 + (self.wave * 5),
         maxHealth = isBoss and 200 + (self.wave * 50) or 20 + (self.wave * 5),
-        speed = isBoss and 80 or (enemyType == "melee" and 120 or 60),
+        speed = isBoss and 92 or (enemyType == "melee" and 138 or 72),
         damage = isBoss and 30 or (enemyType == "melee" and 10 or 8),
         attackCooldown = 0,
         boss = isBoss,
@@ -229,7 +243,8 @@ function GameScene:spawnEnemy(isBoss)
         aimAngle = 0,
         vx = 0,
         vy = 0,
-        squash = 0
+        squash = 0,
+        hitFlash = 0
     }
 
     table.insert(self.enemies, enemy)
@@ -355,10 +370,31 @@ end
 
 function GameScene:aimPoint()
     local ox, oy = Feel.offset()
-    return love.mouse.getX() - ox, love.mouse.getY() - oy
+    local mx, my = Screen.mouse()
+    return mx - ox, my - oy
 end
 
 function GameScene:update(dt)
+    self.time = (self.time or 0) + dt
+    self.waveBanner = math.max(0, (self.waveBanner or 0) - dt)
+    if self.player then
+        if self.healthShown == nil then
+            self.healthShown = self.player.health
+        end
+        self.healthShown = self.healthShown + (self.player.health - self.healthShown) * math.min(1, dt * 5)
+    end
+    for index = #(self.decals or {}), 1, -1 do
+        self.decals[index].life = self.decals[index].life - dt
+        if self.decals[index].life <= 0 then
+            table.remove(self.decals, index)
+        end
+    end
+    for _, enemy in ipairs(self.enemies) do
+        if enemy.hitFlash and enemy.hitFlash > 0 then
+            enemy.hitFlash = enemy.hitFlash - dt
+        end
+    end
+
     local simDt = math.min(Feel.update(dt), 1 / 30)
 
     if self.fireBuffer > 0 then
@@ -468,7 +504,7 @@ function GameScene:moveEnemy(enemy, dirX, dirY, speed, dt)
         if other ~= enemy then
             local dx = (newX + enemy.w / 2) - (other.x + other.w / 2)
             local dy = (newY + enemy.h / 2) - (other.y + other.h / 2)
-            if dx * dx + dy * dy < 40 * 40 then
+            if dx * dx + dy * dy < 52 * 52 then
                 blocked = true
                 break
             end
@@ -491,7 +527,7 @@ function GameScene:updateMeleeEnemy(enemy, dt, angle, dist)
     if enemy.state == "windup" then
         self:moveEnemy(enemy, math.cos(angle), math.sin(angle), speed * 0.15, dt)
         if enemy.stateTimer <= 0 then
-            if dist < 58 then
+            if dist < 74 then
                 self:hurtPlayer(enemy.damage, enemy.x + enemy.w / 2, enemy.y + enemy.h / 2, enemy)
             end
             enemy.state = "recover"
@@ -507,7 +543,7 @@ function GameScene:updateMeleeEnemy(enemy, dt, angle, dist)
         self:moveEnemy(enemy, math.cos(angle), math.sin(angle), speed, dt)
         if enemy.attackCooldown > 0 then
             enemy.attackCooldown = enemy.attackCooldown - dt
-        elseif dist < 46 then
+        elseif dist < 62 then
             enemy.state = "windup"
             enemy.stateTimer = 0.30
             enemy.aimAngle = angle
@@ -636,6 +672,8 @@ end
 function GameScene:updateProjectiles(dt)
     for i = #self.projectiles, 1, -1 do
         local proj = self.projectiles[i]
+        proj.px = proj.x
+        proj.py = proj.y
         proj.x = proj.x + proj.vx * dt
         proj.y = proj.y + proj.vy * dt
 
@@ -658,6 +696,7 @@ function GameScene:updateProjectiles(dt)
                    proj.y > enemy.y and proj.y < enemy.y + enemy.h then
                     local damage = self:getEnemyDamageTaken(enemy, proj.damage)
                     enemy.health = enemy.health - damage
+                    enemy.hitFlash = 0.09
                     enemy.squash = 1
                     enemy.vx = (enemy.vx or 0) + proj.vx * 0.22
                     enemy.vy = (enemy.vy or 0) + proj.vy * 0.22
@@ -688,6 +727,23 @@ end
 function GameScene:enemyKilled(enemy, index)
     Game.world:remove(enemy)
     table.remove(self.enemies, index)
+
+    local cx, cy = enemy.x + enemy.w / 2, enemy.y + enemy.h / 2
+    local splatter = (enemy.type == "ranged" or enemy.boss) and Sprites.images.fx.splatter_green or Sprites.images.fx.splatter_red
+    if splatter then
+        table.insert(self.decals, {
+            image = splatter,
+            x = cx,
+            y = cy,
+            rot = love.math.random() * math.pi * 2,
+            life = 12,
+            maxLife = 12,
+            scale = enemy.boss and 1.15 or 0.75
+        })
+        if #self.decals > 26 then
+            table.remove(self.decals, 1)
+        end
+    end
 
     Feel.hitstop(enemy.boss and 0.08 or 0.045)
     Feel.addTrauma(enemy.boss and 0.7 or 0.42)
@@ -955,6 +1011,15 @@ function GameScene:shoot()
     local pitch = math.max(0.75, math.min(1.55, 0.65 + 0.12 / math.max(0.05, fireRate)))
     Sfx.play("shoot", pitch, 0.4)
 
+    local elementColors = {
+        Frost = {150, 220, 255},
+        Shock = {190, 170, 255},
+        Corrosive = {150, 230, 80},
+        Incendiary = {255, 150, 50},
+        Explosive = {255, 90, 60}
+    }
+    local color = elementColors[weapon.element] or weapon.color or {255, 226, 140}
+
     table.insert(self.projectiles, {
         x = cx,
         y = cy,
@@ -962,7 +1027,7 @@ function GameScene:shoot()
         vy = math.sin(angle) * 500,
         angle = angle,
         damage = self:weaponDamage(),
-        color = {255, 255, 100},
+        color = color,
         isEnemy = false
     })
 
@@ -979,9 +1044,10 @@ function GameScene:shoot()
         speed = 160,
         life = 0.1,
         radius = 2,
-        color = {255, 220, 90},
+        color = color,
         angle = angle,
-        spread = 0.7
+        spread = 0.7,
+        kind = "spark"
     })
 
     if weapon.ammo <= 0 then
@@ -1124,218 +1190,305 @@ function GameScene:drawLevelUp()
         return
     end
 
-    love.graphics.setColor(0, 0, 0, 0.55)
-    love.graphics.rectangle("fill", 0, 0, 800, 600)
+    Visuals.dim()
+    love.graphics.setFont(Fonts.get(24))
+    Visuals.text("LEVEL " .. self.player.level, 0, 118, {1, 0.9, 0.55}, 800, "center")
+    love.graphics.setFont(Fonts.get(8))
+    Visuals.text("CHOOSE ONE", 0, 152, {0.9, 0.84, 0.7}, 800, "center")
 
-    love.graphics.setColor(1, 0.95, 0.75)
-    love.graphics.setFont(Fonts.get(22))
-    love.graphics.printf("LEVEL " .. self.player.level, 0, 130, 800, "center")
-
-    love.graphics.setColor(0.85, 0.85, 0.9)
-    love.graphics.setFont(Fonts.get(12))
-    love.graphics.printf("Choose one", 0, 162, 800, "center")
-
-    local cardW, cardH, gap = 200, 140, 24
+    local cardW, cardH, gap = 200, 148, 24
     local startX = (800 - (cardW * 3 + gap * 2)) / 2
     for index, card in ipairs(self.levelChoices) do
         local x = startX + (index - 1) * (cardW + gap)
-        local y = 210
-        love.graphics.setColor(0.12, 0.13, 0.18, 0.95)
-        love.graphics.rectangle("fill", x, y, cardW, cardH)
-        love.graphics.setColor(0.95, 0.78, 0.35)
-        love.graphics.setLineWidth(2)
-        love.graphics.rectangle("line", x, y, cardW, cardH)
-        love.graphics.setColor(1, 0.9, 0.5)
-        love.graphics.setFont(Fonts.get(18))
-        love.graphics.printf(tostring(index), x, y + 10, cardW, "center")
-        love.graphics.setColor(1, 1, 1)
-        love.graphics.setFont(Fonts.get(14))
-        love.graphics.printf(card.name, x + 10, y + 44, cardW - 20, "center")
-        love.graphics.setColor(0.8, 0.82, 0.9)
-        love.graphics.setFont(Fonts.get(12))
-        love.graphics.printf(card.desc, x + 12, y + 78, cardW - 24, "center")
+        local y = 188
+        Visuals.panel(x, y, cardW, cardH, {0.95, 0.78, 0.35})
+        love.graphics.setFont(Fonts.get(16))
+        Visuals.text(tostring(index), x, y + 12, {1, 0.86, 0.45}, cardW, "center")
+        love.graphics.setFont(Fonts.get(8))
+        Visuals.text(card.name, x + 12, y + 48, {1, 0.96, 0.88}, cardW - 24, "center")
+        Visuals.text(card.desc, x + 16, y + 78, {0.78, 0.74, 0.66}, cardW - 32, "center")
     end
-    love.graphics.setLineWidth(1)
+    love.graphics.setFont(Fonts.get(8))
+    Visuals.text("1  2  3", 0, 352, {0.7, 0.64, 0.52}, 800, "center")
 end
 
-function GameScene:draw()
-    love.graphics.setColor(30, 30, 40)
-    love.graphics.rectangle("fill", 0, 0, 800, 600)
-
-    local ox, oy = Feel.offset()
-    love.graphics.push()
-    love.graphics.translate(math.floor(ox + 0.5), math.floor(oy + 0.5))
-
-    -- Draw background
-    love.graphics.setColor(30, 30, 40)
-    love.graphics.rectangle("fill", -32, -32, 864, 664)
-
-    -- Draw grid pattern
-    love.graphics.setColor(40, 40, 50)
-    for x = 0, 800, 50 do
-        love.graphics.line(x, 0, x, 600)
-    end
-    for y = 0, 600, 50 do
-        love.graphics.line(0, y, 800, y)
+function GameScene:drawEnemyPlate(enemy)
+    local image = Sprites.getEnemyImage(enemy)
+    local top = enemy.y
+    if image then
+        top = enemy.y + enemy.h / 2 - image:getHeight() / 2
     end
 
-    -- Draw loot drops
+    local healthPercent = math.max(0, enemy.health / enemy.maxHealth)
+    local barW = math.max(enemy.w, 36)
+    local barX = enemy.x + enemy.w / 2 - barW / 2
+    local barY = top - 8
+    love.graphics.setColor(0.15, 0.02, 0.02, 0.9)
+    love.graphics.rectangle("fill", barX, barY, barW, 4, 1, 1)
+    local fill = enemy.boss and {1, 0.72, 0.22} or {0.45, 0.82, 0.32}
+    Visuals.color(fill)
+    love.graphics.rectangle("fill", barX, barY, barW * healthPercent, 4, 1, 1)
+
+    if enemy.boss then
+        love.graphics.setFont(Fonts.get(8))
+        Visuals.text(enemy.name or "BOSS", barX - 20, barY - 12, {1, 0.92, 0.7}, barW + 40, "center")
+        if enemy.modifiers then
+            for i, mod in ipairs(enemy.modifiers) do
+                love.graphics.setFont(Fonts.get(8))
+                Visuals.text(mod.name, barX - 24, barY - 22 - i * 9, mod.color, barW + 48, "center")
+            end
+        end
+    end
+end
+
+function GameScene:drawWorld()
+    Visuals.drawBackdrop(Visuals.arenaCanvas())
+
+    local pulse = Visuals.flicker(self.time or 0, 5, 0.18)
+    local lamps = {{46, 36}, {754, 36}, {46, 564}, {754, 564}}
+    for _, lamp in ipairs(lamps) do
+        Visuals.glow(lamp[1], lamp[2], 78, {1, 0.62, 0.22}, 0.55 * pulse)
+    end
+    Visuals.glow(400, 300, 120, {1, 0.55, 0.2}, 0.12)
+
+    local px = self.player.x + self.player.w / 2
+    local py = self.player.y + self.player.h / 2
+    local aim = self.player.angle
+    love.graphics.setBlendMode("add")
+    love.graphics.setColor(1, 0.78, 0.4, 0.05)
+    love.graphics.polygon("fill",
+        px, py,
+        px + math.cos(aim - 0.32) * 150, py + math.sin(aim - 0.32) * 150,
+        px + math.cos(aim + 0.32) * 150, py + math.sin(aim + 0.32) * 150
+    )
+    love.graphics.setBlendMode("alpha")
+
+    for _, decal in ipairs(self.decals or {}) do
+        local alpha = math.min(1, decal.life / 2)
+        if decal.life < 2 then
+            alpha = decal.life / 2
+        end
+        local iw, ih = decal.image:getDimensions()
+        love.graphics.setColor(1, 1, 1, alpha * 0.8)
+        love.graphics.draw(decal.image, decal.x, decal.y, decal.rot, decal.scale, decal.scale, iw / 2, ih / 2)
+    end
+
     for _, drop in ipairs(self.lootDrops) do
-        local bobY = drop.y + math.sin(drop.bobOffset) * 5
+        local bobY = drop.y + math.sin(drop.bobOffset) * 4
+        local glow = 0.35 + 0.15 * math.sin((self.time or 0) * 4 + drop.x)
+        Visuals.glow(drop.x, bobY, 22, Visuals.rarity(drop.gun.rarity), glow)
         Sprites.drawLootChest(drop.x, drop.y, drop.gun.rarity, bobY)
     end
 
+    local actors = {}
     for _, enemy in ipairs(self.enemies) do
-        local sx, sy = self:enemyScale(enemy)
-        Sprites.drawEnemy(enemy, sx, sy)
+        actors[#actors + 1] = enemy
+    end
+    actors[#actors + 1] = self.player
+    table.sort(actors, function(a, b)
+        return (a.y + a.h) < (b.y + b.h)
+    end)
 
-        local healthPercent = enemy.health / enemy.maxHealth
-        love.graphics.setColor(100, 0, 0)
-        love.graphics.rectangle("fill", enemy.x, enemy.y - 8, enemy.w, 5)
-        love.graphics.setColor(0, 200, 0)
-        love.graphics.rectangle("fill", enemy.x, enemy.y - 8, enemy.w * healthPercent, 5)
-
-        -- Boss name
-        if enemy.boss then
-            love.graphics.setColor(255, 255, 255)
-            love.graphics.setFont(Fonts.get(10))
-            love.graphics.printf(enemy.name or "BOSS", enemy.x - 20, enemy.y - 20, enemy.w + 40, "center")
-
-            if enemy.modifiers then
-                for i, mod in ipairs(enemy.modifiers) do
-                    love.graphics.setColor(mod.color[1], mod.color[2], mod.color[3])
-                    love.graphics.setFont(Fonts.get(8))
-                    love.graphics.printf(mod.name, enemy.x - 20, enemy.y - 10 + i * 10, enemy.w + 40, "center")
-                end
+    local blink = self.player.hurtTimer > 0 and math.floor(Feel.time * 16) % 2 == 0
+    for _, actor in ipairs(actors) do
+        if actor == self.player then
+            if not blink then
+                local sx, sy = self:heroScale()
+                Sprites.drawHero(self.player.x, self.player.y, self.player.w, self.player.h, self.player.angle, sx, sy)
             end
+        else
+            local sx, sy = self:enemyScale(actor)
+            Sprites.drawEnemy(actor, sx, sy)
+            self:drawEnemyPlate(actor)
         end
     end
 
     self:drawTelegraphs()
 
-    local blink = self.player.hurtTimer > 0 and math.floor(Feel.time * 16) % 2 == 0
-    if not blink then
-        local sx, sy = self:heroScale()
-        Sprites.drawHero(self.player.x, self.player.y, self.player.w, self.player.h, self.player.angle, sx, sy)
-    end
-
     for _, proj in ipairs(self.projectiles) do
-        Sprites.drawProjectile(proj.x, proj.y, proj.angle or 0)
+        local r, g, b = Visuals.rgb(proj.color)
+        love.graphics.setBlendMode("add")
+        love.graphics.setColor(r, g, b, 0.55)
+        love.graphics.setLineWidth(2)
+        love.graphics.line(proj.px or proj.x, proj.py or proj.y, proj.x, proj.y)
+        love.graphics.setLineWidth(1)
+        love.graphics.setBlendMode("alpha")
+        local angle = proj.angle or math.atan2(proj.vy, proj.vx)
+        Sprites.drawProjectile(proj.x, proj.y, angle, {r, g, b, 1})
     end
 
     for _, grenade in ipairs(self.grenades) do
+        love.graphics.setColor(0, 0, 0, 0.35)
+        love.graphics.ellipse("fill", grenade.x, grenade.y + 8, 7, 3)
         Sprites.drawGrenade(grenade.x, grenade.y)
-    end
-
-    for _, explosion in ipairs(self.explosions) do
-        Sprites.drawExplosion(explosion.x, explosion.y, explosion.timer, explosion.duration, explosion.radius)
-    end
-
-    self:drawMuzzles()
-    Particles.draw(self.particles)
-
-    for _, floater in ipairs(self.floatingTexts) do
-        local alpha = math.max(0.2, floater.life / 0.8)
-        love.graphics.setColor(floater.color[1], floater.color[2], floater.color[3], alpha)
-        love.graphics.setFont(Fonts.get(10))
-        love.graphics.printf(floater.text, floater.x - 30, floater.y, 60, "center")
-    end
-
-    love.graphics.pop()
-
-    love.graphics.setColor(255, 255, 255)
-    love.graphics.setFont(Fonts.get(16))
-    love.graphics.print("Wave: " .. self.wave, 10, 50)
-    love.graphics.print("Enemies: " .. #self.enemies, 10, 70)
-    love.graphics.print("Gold: " .. (Game.currency or 0), 10, 90)
-
-    -- Health bar
-    local healthRatio = 0
-    if self.player.maxHealth > 0 then
-        healthRatio = math.max(0, self.player.health / self.player.maxHealth)
-    end
-    love.graphics.setColor(100, 0, 0)
-    love.graphics.rectangle("fill", 10, 115, 200, 15)
-    love.graphics.setColor(0, 200, 0)
-    love.graphics.rectangle("fill", 10, 115, 200 * healthRatio, 15)
-    love.graphics.setColor(255, 255, 255)
-    love.graphics.setFont(Fonts.get(12))
-    love.graphics.print("HP: " .. math.floor(math.max(0, self.player.health)) .. "/" .. self.player.maxHealth, 15, 116)
-
-    if self.player.weapon then
-        love.graphics.print("Weapon: " .. self.player.weapon.name, 10, 135)
-        love.graphics.print("Damage: " .. math.floor(self:weaponDamage()), 10, 155)
-        if self.player.reloadTimer > 0 then
-            love.graphics.print("Reloading...", 10, 175)
-        else
-            love.graphics.print("Ammo: " .. self.player.weapon.ammo .. "/" .. self.player.weapon.magSize, 10, 175)
+        if math.floor((self.time or 0) * 12) % 2 == 0 then
+            Visuals.glow(grenade.x, grenade.y - 8, 8, {1, 0.4, 0.15}, 0.8)
         end
     end
 
-    love.graphics.print("Grenades: " .. self.player.grenades .. " (G)", 10, 195)
-    love.graphics.print("R: Reload", 10, 215)
+    self:drawMuzzles()
 
-    love.graphics.setColor(100, 0, 100)
-    love.graphics.rectangle("fill", 10, 240, 200, 10)
-    love.graphics.setColor(200, 50, 200)
-    love.graphics.rectangle("fill", 10, 240, 200 * (self.player.xp / self.player.nextLevelXp), 10)
-    love.graphics.setColor(255, 255, 255)
-    love.graphics.setFont(Fonts.get(10))
-    love.graphics.print("Level " .. self.player.level .. "  XP: " .. math.floor(self.player.xp) .. "/" .. self.player.nextLevelXp, 10, 241)
+    for _, explosion in ipairs(self.explosions) do
+        local alpha = explosion.timer / explosion.duration
+        Visuals.glow(explosion.x, explosion.y, explosion.radius * (1.1 - alpha), {1, 0.45, 0.12}, alpha * 0.7)
+        love.graphics.setColor(1, 0.85, 0.45, alpha * 0.7)
+        love.graphics.setLineWidth(2)
+        love.graphics.circle("line", explosion.x, explosion.y, explosion.radius * (1 - alpha))
+        love.graphics.setLineWidth(1)
+        Sprites.drawExplosion(explosion.x, explosion.y, explosion.timer, explosion.duration, explosion.radius)
+    end
+
+    Particles.draw(self.particles)
+
+    love.graphics.setFont(Fonts.get(8))
+    for _, floater in ipairs(self.floatingTexts) do
+        local alpha = math.max(0, floater.life / 0.8)
+        local color = {floater.color[1], floater.color[2], floater.color[3], alpha}
+        Visuals.text(floater.text, floater.x - 40, floater.y, color, 80, "center")
+    end
+end
+
+function GameScene:drawHud()
+    Visuals.panel(12, 12, 156, 40)
+    love.graphics.setFont(Fonts.get(8))
+    Visuals.text("WAVE", 24, 16, {0.78, 0.66, 0.42})
+    love.graphics.setFont(Fonts.get(16))
+    Visuals.text(string.format("%02d", self.wave), 68, 16, {0.98, 0.93, 0.82})
+    love.graphics.setFont(Fonts.get(8))
+    Visuals.text("HOSTILES " .. #self.enemies, 24, 34, {0.9, 0.55, 0.42})
+
+    Visuals.panel(628, 12, 160, 40)
+    love.graphics.setFont(Fonts.get(8))
+    Visuals.text("GOLD", 642, 18, {0.95, 0.78, 0.32})
+    love.graphics.setFont(Fonts.get(16))
+    Visuals.text(Visuals.comma(Game.currency or 0), 690, 20, {1, 0.9, 0.55}, 86, "right")
+
+    local hpFrac = 0
+    if self.player.maxHealth > 0 then
+        hpFrac = math.max(0, self.player.health / self.player.maxHealth)
+    end
+    local ghost = (self.healthShown or self.player.health) / math.max(1, self.player.maxHealth)
+    local hpColor = hpFrac < 0.3 and {0.9, 0.24, 0.18} or {0.42, 0.8, 0.34}
+    Visuals.panel(12, 528, 250, 58)
+    love.graphics.setFont(Fonts.get(8))
+    Visuals.text("LV " .. self.player.level, 24, 534, {0.95, 0.84, 0.5})
+    Visuals.text(math.floor(math.max(0, self.player.health)) .. " / " .. self.player.maxHealth, 80, 534, {0.9, 0.9, 0.86}, 168, "right")
+    Visuals.bar(24, 548, 226, 12, hpFrac, hpColor, ghost)
+    local xpFrac = 0
+    if self.player.nextLevelXp > 0 then
+        xpFrac = self.player.xp / self.player.nextLevelXp
+    end
+    Visuals.bar(24, 566, 226, 6, xpFrac, {0.62, 0.4, 0.95})
+
+    if self.player.weapon then
+        local weapon = self.player.weapon
+        local rarity = Visuals.rarity(weapon.rarity)
+        Visuals.panel(500, 508, 288, 78, rarity)
+        love.graphics.setFont(Fonts.get(8))
+        Visuals.text(string.upper(weapon.rarity or "common"), 516, 514, rarity)
+        Visuals.text("DMG " .. math.floor(self:weaponDamage()), 680, 514, {0.9, 0.55, 0.4}, 96, "right")
+        love.graphics.setFont(Fonts.get(16))
+        Visuals.text(weapon.name, 516, 526, {0.98, 0.94, 0.86}, 260, "left")
+        local ammoFrac = weapon.magSize > 0 and weapon.ammo / weapon.magSize or 0
+        if self.player.reloadTimer > 0 then
+            ammoFrac = 1 - (self.player.reloadTimer / RELOAD_TIME)
+        end
+        Visuals.bar(516, 548, 180, 8, ammoFrac, {0.95, 0.78, 0.32})
+        love.graphics.setFont(Fonts.get(8))
+        if self.player.reloadTimer > 0 then
+            Visuals.text("RELOADING", 700, 546, {1, 0.8, 0.4}, 76, "right")
+        else
+            Visuals.text(weapon.ammo .. "/" .. weapon.magSize, 700, 546, {0.95, 0.9, 0.75}, 76, "right")
+        end
+        Visuals.text("GRENADES " .. self.player.grenades, 516, 564, {0.7, 0.64, 0.52})
+        local pips = math.max(3, math.min(5, self.player.grenades))
+        for i = 1, pips do
+            local filled = i <= self.player.grenades
+            if filled then
+                love.graphics.setColor(0.35, 0.7, 0.32, 1)
+            else
+                love.graphics.setColor(0.25, 0.22, 0.18, 1)
+            end
+            love.graphics.circle("fill", 620 + i * 14, 568, 4)
+            love.graphics.setColor(0.9, 0.75, 0.4, filled and 0.9 or 0.3)
+            love.graphics.circle("line", 620 + i * 14, 568, 4)
+        end
+    end
 
     if self.pendingGun and self.pendingTimer > 0 and self.player.weapon then
         local gun = self.pendingGun
         local current = self.player.weapon
-        love.graphics.setColor(255, 230, 160)
-        love.graphics.setFont(Fonts.get(12))
-        love.graphics.printf(
-            string.format(
-                "NEW %s   DMG %d vs %d   RATE %.2f vs %.2f   [Q] equip",
-                gun.name,
-                math.floor(gun.damage),
-                math.floor(current.damage),
-                gun.fireRate,
-                current.fireRate
-            ),
-            0,
-            560,
-            800,
-            "center"
+        Visuals.panel(160, 468, 480, 32, Visuals.rarity(gun.rarity))
+        love.graphics.setFont(Fonts.get(8))
+        Visuals.text(
+            string.format("Q EQUIP  %s    DMG %d / %d", gun.name, math.floor(gun.damage), math.floor(current.damage)),
+            160, 476, {1, 0.92, 0.7}, 480, "center"
         )
     end
 
-    Feel.drawFlash()
+    love.graphics.setFont(Fonts.get(8))
+    Visuals.text("HOLD LMB FIRE    R RELOAD    G GRENADE    Q EQUIP    ESC EXTRACT", 0, 584, {0.75, 0.68, 0.55, 0.85}, 800, "center")
+
+    local mx, my = Screen.mouse()
+    Visuals.crosshair(mx, my, self.player.weapon and Visuals.rarity(self.player.weapon.rarity) or {1, 0.95, 0.8})
+end
+
+function GameScene:drawOverlays()
+    if (self.waveBanner or 0) > 0 and self.waveClearTimer <= 0 and not self.dead and not self.levelUpActive then
+        local alpha = math.min(1, self.waveBanner)
+        if self.waveBanner < 0.4 then
+            alpha = self.waveBanner / 0.4
+        end
+        love.graphics.setFont(Fonts.get(24))
+        Visuals.text(self.bannerText or "", 0, 132, {1, 0.86, 0.45, alpha}, 800, "center")
+    end
 
     if self.waveClearTimer > 0 then
-        love.graphics.setColor(0, 0, 0, 120)
+        love.graphics.setColor(0.02, 0.015, 0.02, 0.55)
         love.graphics.rectangle("fill", 0, 0, 800, 600)
-
-        love.graphics.setColor(120, 220, 255)
+        love.graphics.setColor(0, 0, 0, 0.92)
+        love.graphics.rectangle("fill", 0, 0, 800, 70)
+        love.graphics.rectangle("fill", 0, 530, 800, 70)
         love.graphics.setFont(Fonts.get(24))
-        love.graphics.printf(self.waveAnnouncement, 0, 250, 800, "center")
-
-        love.graphics.setColor(220, 220, 220)
-        love.graphics.setFont(Fonts.get(12))
-        love.graphics.printf("Next wave incoming...", 0, 290, 800, "center")
+        Visuals.text(self.waveAnnouncement, 0, 250, {1, 0.84, 0.4}, 800, "center")
+        love.graphics.setFont(Fonts.get(8))
+        Visuals.text("NEXT WAVE INCOMING", 0, 286, {0.9, 0.86, 0.75}, 800, "center")
     end
 
     self:drawLevelUp()
 
     if self.dead then
-        love.graphics.setColor(0, 0, 0, 180)
+        love.graphics.setColor(0.08, 0.01, 0.01, 0.72)
         love.graphics.rectangle("fill", 0, 0, 800, 600)
-
-        love.graphics.setColor(255, 80, 80)
-        love.graphics.setFont(Fonts.get(28))
-        love.graphics.printf("YOU DIED", 0, 220, 800, "center")
-
-        love.graphics.setColor(255, 255, 255)
-        love.graphics.setFont(Fonts.get(14))
-        love.graphics.printf("Wave reached: " .. self.wave, 0, 270, 800, "center")
-        love.graphics.printf("Best wave: " .. (Game.bestWave or self.wave), 0, 295, 800, "center")
-        love.graphics.printf("Loot collected: " .. #Game.collectedGuns, 0, 320, 800, "center")
-        love.graphics.printf("Press R to return to HQ", 0, 360, 800, "center")
+        Visuals.panel(200, 180, 400, 220)
+        love.graphics.setFont(Fonts.get(24))
+        Visuals.text("YOU DIED", 200, 200, {1, 0.35, 0.28}, 400, "center")
+        love.graphics.setFont(Fonts.get(8))
+        Visuals.text("WAVE REACHED  " .. self.wave, 220, 244, {0.95, 0.9, 0.82}, 360, "center")
+        Visuals.text("BEST WAVE  " .. (Game.bestWave or self.wave), 220, 260, {0.95, 0.9, 0.82}, 360, "center")
+        Visuals.text("LOOT COLLECTED  " .. #Game.collectedGuns, 220, 276, {0.95, 0.84, 0.45}, 360, "center")
+        Visuals.text("GOLD  " .. Visuals.comma(Game.currency or 0), 220, 292, {1, 0.82, 0.35}, 360, "center")
+        love.graphics.setFont(Fonts.get(16))
+        Visuals.text("R  RETURN TO HQ", 200, 340, {0.98, 0.94, 0.86}, 400, "center")
     end
+end
+
+function GameScene:draw()
+    local ox, oy = Feel.offset()
+    love.graphics.push()
+    love.graphics.translate(math.floor(ox + 0.5), math.floor(oy + 0.5))
+    self:drawWorld()
+    love.graphics.pop()
+
+    local missing = 0
+    if self.player.health < self.player.maxHealth * 0.3 then
+        missing = 1 - (self.player.health / (self.player.maxHealth * 0.3))
+    end
+    Visuals.grade()
+    Visuals.vignette(math.max(0, missing), self.time or 0)
+    Feel.drawFlash()
+    self:drawHud()
+    self:drawOverlays()
 end
 
 function GameScene:keypressed(key)
