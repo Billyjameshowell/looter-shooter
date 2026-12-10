@@ -15,8 +15,16 @@ function Particles.spawnBurst(list, x, y, options)
     local kind = options.kind or "soft"
     local gravity = options.gravity or 0
 
+    local spread = options.spread or (math.pi * 2)
+    local direction = options.angle
+
     for _ = 1, count do
-        local angle = love.math.random() * math.pi * 2
+        local angle
+        if direction ~= nil then
+            angle = direction + (love.math.random() - 0.5) * spread
+        else
+            angle = love.math.random() * math.pi * 2
+        end
         local velocity = speed * (0.45 + love.math.random() * 0.7)
 
         table.insert(list, {

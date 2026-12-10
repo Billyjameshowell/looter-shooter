@@ -147,10 +147,19 @@ function Sprites.getExplosionFrame(timer, duration)
     return Sprites.explosionFrames[index]
 end
 
-function Sprites.drawCentered(image, x, y, targetW, targetH, tint)
+function Sprites.drawCentered(image, x, y, targetW, targetH, sx, sy, angle, tint)
     if not image then
         return false
     end
+
+    if type(sx) == "table" then
+        tint = sx
+        sx, sy, angle = 1, 1, 0
+    end
+
+    sx = sx or 1
+    sy = sy or 1
+    angle = angle or 0
 
     local iw, ih = image:getDimensions()
     local scale = math.min(targetW / iw, targetH / ih)
@@ -159,7 +168,7 @@ function Sprites.drawCentered(image, x, y, targetW, targetH, tint)
     else
         love.graphics.setColor(1, 1, 1, 1)
     end
-    love.graphics.draw(image, x, y, 0, scale, scale, iw / 2, ih / 2)
+    love.graphics.draw(image, x, y, angle, scale * sx, scale * sy, iw / 2, ih / 2)
     return true
 end
 
@@ -174,28 +183,30 @@ function Sprites.drawActor(image, x, y, w, h, fallbackColor, opts)
     opts = opts or {}
     fallbackColor = fallbackColor or Colors.player
     local scale = opts.scale or 1
+    local sx = (opts.sx or 1) * scale
+    local sy = (opts.sy or 1) * scale
     local cx = x + w / 2
     local cy = y + h / 2
 
     if not image then
         love.graphics.setColor(fallbackColor[1] / 255, fallbackColor[2] / 255, fallbackColor[3] / 255)
-        love.graphics.rectangle("fill", x, y, w, h)
+        love.graphics.rectangle("fill", x, y, w * (opts.sx or 1), h * (opts.sy or 1))
         return
     end
 
     local iw, ih = image:getDimensions()
-    local dw = iw * scale
-    local dh = ih * scale
+    local dw = iw * sx
+    local dh = ih * sy
     love.graphics.setColor(0, 0, 0, 0.4)
     love.graphics.ellipse("fill", cx, cy + dh * 0.42, dw * 0.32, math.max(3, dh * 0.08))
 
     if opts.outline ~= false then
         love.graphics.setColor(0.03, 0.02, 0.015, 0.95)
         local outline = 1
-        love.graphics.draw(image, cx - outline, cy, 0, scale, scale, iw / 2, ih / 2)
-        love.graphics.draw(image, cx + outline, cy, 0, scale, scale, iw / 2, ih / 2)
-        love.graphics.draw(image, cx, cy - outline, 0, scale, scale, iw / 2, ih / 2)
-        love.graphics.draw(image, cx, cy + outline, 0, scale, scale, iw / 2, ih / 2)
+        love.graphics.draw(image, cx - outline, cy, 0, sx, sy, iw / 2, ih / 2)
+        love.graphics.draw(image, cx + outline, cy, 0, sx, sy, iw / 2, ih / 2)
+        love.graphics.draw(image, cx, cy - outline, 0, sx, sy, iw / 2, ih / 2)
+        love.graphics.draw(image, cx, cy + outline, 0, sx, sy, iw / 2, ih / 2)
     end
 
     local tint = opts.tint
@@ -204,20 +215,33 @@ function Sprites.drawActor(image, x, y, w, h, fallbackColor, opts)
     else
         love.graphics.setColor(1, 1, 1, 1)
     end
-    love.graphics.draw(image, cx, cy, 0, scale, scale, iw / 2, ih / 2)
+    love.graphics.draw(image, cx, cy, 0, sx, sy, iw / 2, ih / 2)
 end
 
-function Sprites.drawHero(x, y, w, h, angle, tint)
-    Sprites.drawActor(Sprites.getHeroFrame(angle), x, y, w, h, Colors.player, {tint = tint, scale = 1})
+function Sprites.drawHero(x, y, w, h, angle, sx, sy)
+    local tint = nil
+    if type(sx) == "table" then
+        tint = sx
+        sx, sy = 1, 1
+    end
+    Sprites.drawActor(Sprites.getHeroFrame(angle), x, y, w, h, Colors.player, {
+        tint = tint,
+        sx = sx or 1,
+        sy = sy or 1
+    })
 end
 
-function Sprites.drawEnemy(enemy)
+function Sprites.drawEnemy(enemy, sx, sy)
     local color = enemy.boss and Colors.boss or (enemy.type == "melee" and Colors.enemyMelee or Colors.enemyRanged)
     local tint = nil
     if enemy.hitFlash and enemy.hitFlash > 0 then
         tint = {1, 0.78, 0.68, 1}
     end
-    Sprites.drawActor(Sprites.getEnemyImage(enemy), enemy.x, enemy.y, enemy.w, enemy.h, color, {tint = tint, scale = 1})
+    Sprites.drawActor(Sprites.getEnemyImage(enemy), enemy.x, enemy.y, enemy.w, enemy.h, color, {
+        tint = tint,
+        sx = sx or 1,
+        sy = sy or 1
+    })
 end
 
 function Sprites.drawNpc(name, x, y, w, h)

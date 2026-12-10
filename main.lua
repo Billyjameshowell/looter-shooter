@@ -9,6 +9,23 @@ function love.load()
   love.window.setTitle("LooterShooter")
   Screen.init()
 
+  -- Scenes pass 0-255 channels. New effects pass 0-1. Scale only the channels
+  -- that are still in the old range so both can share one pipeline.
+  local setColor = love.graphics.setColor
+  local function channel(value)
+    if type(value) == "number" and value > 1 then
+      return value / 255
+    end
+    return value
+  end
+  function love.graphics.setColor(r, g, b, a)
+    if a == nil then
+      setColor(channel(r), channel(g), channel(b))
+    else
+      setColor(channel(r), channel(g), channel(b), channel(a))
+    end
+  end
+
   bump = require("lib.bump")
   SceneManager = require("lib.scene_manager")
   require("lib.math_utils")
@@ -36,7 +53,7 @@ function love.load()
   SceneManager.switch(HQScene)
 
   print("LooterShooter loaded!")
-  print("Controls: WASD move | E interact | Click shoot | R reload | G grenade")
+  print("Controls: WASD move | Hold click to shoot | R reload | G grenade | Q equip last drop")
 end
 
 function love.update(dt)

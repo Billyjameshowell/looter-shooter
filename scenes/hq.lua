@@ -7,6 +7,7 @@ local Fonts = require("utils.fonts")
 local Sprites = require("utils.sprites")
 local Visuals = require("utils.visuals")
 local Screen = require("utils.screen")
+local Motion = require("utils.motion")
 
 HQScene = {
     player = nil,
@@ -28,7 +29,8 @@ HQScene = {
 function HQScene:load()
     Game.world = bump.newWorld(64)
 
-    local maxHealth = PlayerStats.getMaxHealth(100)
+    local bonusHealth = Game.player and Game.player.bonusHealth or 0
+    local maxHealth = PlayerStats.getMaxHealth(100) + bonusHealth
     local currentHealth = Game.player and Game.player.health or maxHealth
 
     self.player = {
@@ -37,6 +39,8 @@ function HQScene:load()
         w = 36,
         h = 52,
         speed = 230,
+        vx = 0,
+        vy = 0,
         health = math.min(currentHealth, maxHealth),
         maxHealth = maxHealth,
         angle = 0,
@@ -116,27 +120,10 @@ function HQScene:update(dt)
         self.barMessageTimer = self.barMessageTimer - dt
     end
 
-    -- Player movement
-    local dx, dy = 0, 0
-    if love.keyboard.isDown("w") then dy = dy - 1 end
-    if love.keyboard.isDown("s") then dy = dy + 1 end
-    if love.keyboard.isDown("a") then dx = dx - 1 end
-    if love.keyboard.isDown("d") then dx = dx + 1 end
-
-    if dx ~= 0 or dy ~= 0 then
-        local len = math.sqrt(dx * dx + dy * dy)
-        dx, dy = dx / len, dy / len
-
-        local newX = self.player.x + dx * self.player.speed * dt
-        local newY = self.player.y + dy * self.player.speed * dt
-
-        -- Simple bounds checking
-        newX = math.max(0, math.min(800 - self.player.w, newX))
-        newY = math.max(0, math.min(600 - self.player.h, newY))
-
-        Game.world:update(self.player, newX, newY, self.player.w, self.player.h)
-        self.player.x, self.player.y = newX, newY
-    end
+    local wishX, wishY = Motion.wishFromKeys()
+    local newX, newY = Motion.step(self.player, wishX, wishY, dt, self.player.speed)
+    Game.world:update(self.player, newX, newY, self.player.w, self.player.h)
+    self.player.x, self.player.y = newX, newY
 
     -- Player rotation toward mouse
     self.player.angle = math.angle(
@@ -246,7 +233,17 @@ function HQScene:draw()
 
     for _, actor in ipairs(actors) do
         if actor.kind == "hero" then
-            Sprites.drawHero(self.player.x, self.player.y, self.player.w, self.player.h, self.player.angle)
+            local speed = math.sqrt((self.player.vx or 0) ^ 2 + (self.player.vy or 0) ^ 2)
+            local stretch = math.min(1, speed / math.max(1, self.player.speed))
+            Sprites.drawHero(
+                self.player.x,
+                self.player.y,
+                self.player.w,
+                self.player.h,
+                self.player.angle,
+                1 - stretch * 0.06,
+                1 + stretch * 0.08
+            )
         else
             local npc = actor.npc
             Sprites.drawNpc(actor.id, npc.x, npc.y, npc.w, npc.h)
@@ -494,7 +491,8 @@ function HQScene:applyUpgrade(upgrade)
     table.insert(Game.playerUpgrades, upgrade)
 
     if upgrade.type == "health" then
-        self.player.maxHealth = PlayerStats.getMaxHealth(100)
+        local bonusHealth = Game.player and Game.player.bonusHealth or 0
+        self.player.maxHealth = PlayerStats.getMaxHealth(100) + bonusHealth
         self.player.health = math.min(self.player.health + upgrade.value, self.player.maxHealth)
         Game.player = Game.player or {}
         Game.player.maxHealth = self.player.maxHealth
