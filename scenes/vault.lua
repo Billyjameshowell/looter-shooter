@@ -2,6 +2,7 @@
 local Save = require("utils.save")
 local Fonts = require("utils.fonts")
 local Sprites = require("utils.sprites")
+local Visuals = require("utils.visuals")
 
 VaultScene = {
     player = nil,
@@ -10,11 +11,11 @@ VaultScene = {
     sortBy = "rarity",  -- "rarity" or "acquisition"
     gridCols = 5,
     gridRows = 3,
-    gridSpacing = 20,
-    startX = 50,
-    startY = 100,
-    cellWidth = 120,
-    cellHeight = 100,
+    gridSpacing = 10,
+    startX = 24,
+    startY = 78,
+    cellWidth = 144,
+    cellHeight = 86,
     title = "Gun Vault Collection",
     message = "",
     messageTimer = 0
@@ -34,6 +35,7 @@ function VaultScene:load()
     self.sortBy = "rarity"
     self.message = ""
     self.messageTimer = 0
+    love.mouse.setVisible(true)
 end
 
 function VaultScene:sortGuns()
@@ -57,150 +59,110 @@ function VaultScene:update(dt)
 end
 
 function VaultScene:draw()
-    -- Draw background
-    love.graphics.setColor(30, 30, 40)
-    love.graphics.rectangle("fill", 0, 0, 800, 600)
-    
-    -- Draw title
-    love.graphics.setColor(255, 255, 255)
-    love.graphics.setFont(Fonts.get(20))
-    love.graphics.printf(self.title, 0, 10, 800, "center")
-    
-    -- Draw sort info
-    love.graphics.setFont(Fonts.get(12))
-    love.graphics.printf("Total: " .. #self.guns .. " guns | Sort: " .. self.sortBy, 0, 40, 800, "center")
-    
-    -- Draw guns grid
+    Visuals.drawBackdrop(Visuals.armoryCanvas())
+    Visuals.glow(400, 40, 180, {1, 0.7, 0.35}, 0.18)
+    love.graphics.setFont(Fonts.get(16))
+    Visuals.text("GUN VAULT", 0, 16, {0.98, 0.9, 0.68}, 800, "center")
+    love.graphics.setFont(Fonts.get(8))
+    Visuals.text(#self.guns .. " PIECES     SORT " .. string.upper(self.sortBy), 0, 40, {0.75, 0.68, 0.55}, 800, "center")
+
     if #self.guns == 0 then
-        love.graphics.setFont(Fonts.get(14))
-        love.graphics.setColor(150, 150, 150)
-        love.graphics.printf("No guns in vault yet. Go on a mission to collect some!", 0, 300, 800, "center")
+        Visuals.panel(160, 220, 480, 120)
+        love.graphics.setFont(Fonts.get(8))
+        Visuals.text("THE RACKS ARE EMPTY", 160, 252, {0.95, 0.88, 0.7}, 480, "center")
+        Visuals.text("Bring guns back from a deployment.", 160, 274, {0.7, 0.64, 0.55}, 480, "center")
     else
         self:drawGunGrid()
-    end
-    
-    -- Draw selected gun details
-    if #self.guns > 0 then
         self:drawGunDetails()
     end
-    
-    -- Draw controls
-    love.graphics.setColor(150, 150, 150)
-    love.graphics.setFont(Fonts.get(11))
-    love.graphics.printf("Arrow Keys: Navigate | E: Equip | L: Leave", 0, 560, 800, "center")
-    
-    -- Draw message
+
+    love.graphics.setFont(Fonts.get(8))
     if self.messageTimer > 0 then
-        love.graphics.setColor(100, 255, 100)
-        love.graphics.setFont(Fonts.get(12))
-        love.graphics.printf(self.message, 0, 530, 800, "center")
+        Visuals.text(self.message, 0, 548, {0.55, 0.9, 0.5}, 800, "center")
     end
+    Visuals.text("ARROWS NAVIGATE     E EQUIP     S SORT     ESC LEAVE", 0, 568, {0.72, 0.66, 0.54}, 800, "center")
+    Visuals.vignette(0, 0)
 end
 
 function VaultScene:drawGunGrid()
     local cellW = self.cellWidth
     local cellH = self.cellHeight
     local cols = self.gridCols
-    local startX = self.startX
-    local startY = self.startY
     local spacing = self.gridSpacing
-    
+
     for i, gun in ipairs(self.guns) do
-        -- Calculate grid position
         local col = (i - 1) % cols
         local row = math.floor((i - 1) / cols)
-        local x = startX + col * (cellW + spacing)
-        local y = startY + row * (cellH + spacing)
-        
-        -- Don't draw if off-screen
-        if y > 450 then
+        local x = self.startX + col * (cellW + spacing)
+        local y = self.startY + row * (cellH + spacing)
+        if y + cellH > 360 then
             break
         end
-        
-        -- Draw cell background
-        if i == self.selectedIndex then
-            love.graphics.setColor(150, 150, 200)  -- Selected: lighter
+
+        local rarity = Visuals.rarity(gun.rarity)
+        local selected = i == self.selectedIndex
+        local equipped = Game.equippedWeapon and Game.equippedWeapon.name == gun.name and Game.equippedWeapon.damage == gun.damage
+        if selected then
+            love.graphics.setColor(0.2, 0.16, 0.12, 0.96)
         else
-            love.graphics.setColor(60, 60, 80)     -- Normal: darker
+            love.graphics.setColor(0.1, 0.1, 0.12, 0.92)
         end
-        love.graphics.rectangle("fill", x, y, cellW, cellH)
-        
-        -- Draw cell border
-        love.graphics.setColor(100, 100, 120)
-        love.graphics.rectangle("line", x, y, cellW, cellH)
-        
-        -- Draw gun color indicator (rarity)
-        local rarityColor = Colors[gun.rarity] or Colors.common
-        Sprites.drawLootChest(x + cellW / 2, y + 18, gun.rarity, y + 18)
-        
-        -- Draw rarity label
-        love.graphics.setColor(50, 50, 50)
-        love.graphics.setFont(Fonts.get(10))
-        love.graphics.printf(gun.rarity:upper():sub(1, 3), x, y + 3, cellW, "center")
-        
-        -- Draw gun name
-        love.graphics.setColor(255, 255, 255)
-        love.graphics.setFont(Fonts.get(9))
-        love.graphics.printf(gun.name, x + 3, y + 22, cellW - 6, "left")
-        
-        -- Draw damage indicator
-        love.graphics.setColor(200, 100, 100)
+        love.graphics.rectangle("fill", x, y, cellW, cellH, 3, 3)
+        Visuals.color(rarity)
+        love.graphics.rectangle("fill", x, y, cellW, 3)
+        if selected then
+            love.graphics.setColor(1, 0.82, 0.38, 1)
+            love.graphics.setLineWidth(2)
+        else
+            love.graphics.setColor(0.35, 0.32, 0.28, 0.8)
+            love.graphics.setLineWidth(1)
+        end
+        love.graphics.rectangle("line", x + 0.5, y + 0.5, cellW - 1, cellH - 1, 3, 3)
+        love.graphics.setLineWidth(1)
+
+        Sprites.drawLootChest(x + 24, y + 40, gun.rarity, y + 40)
         love.graphics.setFont(Fonts.get(8))
-        love.graphics.printf("DMG: " .. math.floor(gun.damage), x + 3, y + 60, cellW - 6, "left")
-        
-        -- Draw fire rate indicator
-        love.graphics.setColor(100, 200, 100)
-        love.graphics.printf("RPM: " .. math.floor(1/gun.fireRate), x + 3, y + 72, cellW - 6, "left")
+        Visuals.text(string.upper(gun.rarity), x + 44, y + 12, rarity, cellW - 50, "left")
+        Visuals.text(gun.name, x + 44, y + 28, {0.96, 0.93, 0.86}, cellW - 50, "left")
+        Visuals.text("DMG " .. math.floor(gun.damage), x + 44, y + 52, {0.9, 0.55, 0.4}, cellW - 50, "left")
+        Visuals.text(string.format("%.2fs", gun.fireRate), x + 44, y + 66, {0.55, 0.8, 0.5}, cellW - 50, "left")
+        if equipped then
+            Visuals.text("EQUIPPED", x + 4, y + cellH - 14, {1, 0.84, 0.4}, cellW - 8, "right")
+        end
     end
 end
 
 function VaultScene:drawGunDetails()
-    -- Draw selected gun details panel
     local gun = self.guns[self.selectedIndex]
-    if not gun then return end
-    
-    local detailX = self.startX
-    local detailY = 380
-    local detailW = 700
-    local detailH = 120
-    
-    -- Draw panel background
-    love.graphics.setColor(60, 60, 80)
-    love.graphics.rectangle("fill", detailX, detailY, detailW, detailH)
-    
-    -- Draw panel border
-    love.graphics.setColor(100, 100, 120)
-    love.graphics.rectangle("line", detailX, detailY, detailW, detailH)
-    
-    -- Draw selected gun details
-    love.graphics.setColor(255, 255, 255)
-    love.graphics.setFont(Fonts.get(12))
-    
-    local textX = detailX + 10
-    local textY = detailY + 5
-    
-    -- Gun name
-    love.graphics.printf("Selected: " .. gun.name, textX, textY, detailW - 20, "left")
-    textY = textY + 20
-    
-    -- Stats grid
-    love.graphics.setFont(Fonts.get(10))
-    
-    -- Left column
-    love.graphics.setColor(200, 100, 100)
-    love.graphics.printf("Damage: " .. math.floor(gun.damage), textX, textY, 150, "left")
-    love.graphics.setColor(100, 200, 100)
-    love.graphics.printf("Ammo: " .. gun.magSize, textX, textY + 20, 150, "left")
-    love.graphics.setColor(100, 150, 255)
-    love.graphics.printf("Spread: " .. string.format("%.3f", gun.spread), textX, textY + 40, 150, "left")
-    
-    -- Right column
-    love.graphics.setColor(255, 200, 100)
-    love.graphics.printf("Fire Rate: " .. string.format("%.2f", gun.fireRate), textX + 160, textY, 150, "left")
-    love.graphics.setColor(200, 100, 200)
-    love.graphics.printf("Rarity: " .. gun.rarity:upper(), textX + 160, textY + 20, 150, "left")
-    love.graphics.setColor(200, 200, 100)
-    love.graphics.printf("Level: " .. (gun.level or 1), textX + 160, textY + 40, 150, "left")
+    if not gun then
+        return
+    end
+
+    local x, y, w, h = 24, 372, 752, 160
+    Visuals.panel(x, y, w, h, Visuals.rarity(gun.rarity))
+    Sprites.drawLootChest(x + 48, y + 78, gun.rarity, y + 74)
+    love.graphics.setFont(Fonts.get(16))
+    Visuals.text(gun.name, x + 90, y + 20, {0.98, 0.94, 0.86}, 400, "left")
+    love.graphics.setFont(Fonts.get(8))
+    Visuals.text(string.upper(gun.rarity) .. "   LV " .. (gun.level or 1), x + 90, y + 46, Visuals.rarity(gun.rarity), 400, "left")
+
+    local stats = {
+        {"DAMAGE", math.floor(gun.damage), {0.95, 0.5, 0.38}},
+        {"FIRE", string.format("%.2fs", gun.fireRate), {1, 0.78, 0.35}},
+        {"MAG", gun.magSize, {0.5, 0.82, 0.45}},
+        {"SPREAD", string.format("%.3f", gun.spread), {0.55, 0.7, 1}}
+    }
+    for i, stat in ipairs(stats) do
+        local sx = x + 90 + ((i - 1) % 4) * 150
+        local sy = y + 78
+        Visuals.text(stat[1], sx, sy, {0.65, 0.6, 0.5})
+        love.graphics.setFont(Fonts.get(16))
+        Visuals.text(tostring(stat[2]), sx, sy + 14, stat[3])
+        love.graphics.setFont(Fonts.get(8))
+    end
+
+    local equipped = Game.equippedWeapon and Game.equippedWeapon.name == gun.name
+    Visuals.text(equipped and "ON YOUR HIP" or "E TO EQUIP", x + 90, y + 128, equipped and {1, 0.84, 0.4} or {0.85, 0.8, 0.68})
 end
 
 function VaultScene:keypressed(key)

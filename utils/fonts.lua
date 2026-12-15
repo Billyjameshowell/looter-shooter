@@ -1,12 +1,22 @@
--- Cached Love2D fonts to avoid creating new font objects every frame.
+-- Pixel font, cached. Silkscreen is drawn at its native sizes and
+-- scaled with the world canvas so the glyphs stay crisp.
 
 local Fonts = {
-    cache = {}
+    cache = {},
+    path = "assets/fonts/Silkscreen-Regular.ttf"
 }
 
 function Fonts.get(size)
+    size = math.max(8, math.floor(size / 8) * 8)
     if not Fonts.cache[size] then
-        Fonts.cache[size] = love.graphics.newFont(size)
+        local font
+        if love.filesystem.getInfo(Fonts.path) then
+            font = love.graphics.newFont(Fonts.path, size)
+        else
+            font = love.graphics.newFont(size)
+        end
+        font:setFilter("nearest", "nearest")
+        Fonts.cache[size] = font
     end
 
     return Fonts.cache[size]
