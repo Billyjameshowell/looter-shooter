@@ -1,5 +1,6 @@
 # Love2D
 *.love
+!play/game.love
 *.exe
 *.dll
 *.so
